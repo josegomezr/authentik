@@ -1,74 +1,66 @@
 /**
- * @file Storybook configuration.
  * @import { StorybookConfig } from "@storybook/web-components-vite";
- * @import { InlineConfig, Plugin } from "vite";
+ * @file Storybook configuration.
  */
 
-import postcssLit from "rollup-plugin-postcss-lit";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const CSSImportPattern = /import [\w$]+ from .+\.(css)/g;
-const JavaScriptFilePattern = /\.m?(js|ts|tsx)$/;
+import { copyAssets } from "../scripts/build-assets.ts";
 
 /**
- * @satisfies {Plugin<never>}
+ * @param {TemplateStringsArray} strings
+ * @param {...any} values
+ *
+ * @returns {string}
  */
-const inlineCSSPlugin = {
-    name: "inline-css-plugin",
-    transform: (source, id) => {
-        if (!JavaScriptFilePattern.test(id)) return;
+const html = (strings, ...values) => String.raw({ raw: strings }, ...values);
 
-        const code = source.replace(CSSImportPattern, (match) => {
-            return `${match}?inline`;
-        });
+await copyAssets();
 
-        return {
-            code,
-        };
-    },
-};
-
-/**
- * @satisfies {InlineConfig}
- */
-// const viteFinal = ;
+const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
 /**
  * @satisfies {StorybookConfig}
  */
 const config = {
     stories: ["../src/**/*.mdx", "../src/**/*.stories.@(js|jsx|ts|tsx)"],
-    staticDirs: [
-        { from: "../icons", to: "/static/dist/assets/icons" },
-        { from: "../authentik", to: "/static/authentik" },
-    ],
+    staticDirs: [{ from: "../dist/assets", to: "/static/dist/assets" }],
     addons: [
-        "@storybook/addon-controls",
+        // ---
         "@storybook/addon-links",
-        "@storybook/addon-essentials",
-        "storybook-addon-mock",
+        "@storybook/addon-docs",
     ],
-    framework: {
-        name: "@storybook/web-components-vite",
-        options: {},
-    },
-    docs: {
-        autodocs: "tag",
-    },
-    async viteFinal(config) {
-        const [{ mergeConfig }, { createBundleDefinitions }] = await Promise.all([
-            import("vite"),
-            import("@goauthentik/web/bundler/utils/node"),
-        ]);
-
-        /**
-         * @satisfies {InlineConfig}
-         */
-        const overrides = {
-            define: createBundleDefinitions(),
-            plugins: [inlineCSSPlugin, postcssLit()],
+    framework: "@storybook/web-components-vite",
+    viteFinal: async (config) => {
+        const newConfig = {
+            ...config,
+            define: {
+                ...config.define,
+                "import.meta.env.AK_BUNDLER": JSON.stringify("storybook"),
+            },
+            resolve: {
+                ...config.resolve,
+                // Avoid multiple instances of web components packages.
+                conditions: [],
+            },
         };
 
-        return mergeConfig(config, overrides);
+        newConfig.server = config.server || {};
+        newConfig.server.fs = newConfig.server.fs || {};
+        newConfig.server.fs.allow = newConfig.server.fs.allow || [];
+        newConfig.server.fs.allow.push(join(__dirname, "../../packages/fonts"));
+        newConfig.server.fs.allow.push(join(__dirname, ".."));
+
+        return newConfig;
     },
+
+    previewBody: (body) => html`
+        <ak-skip-to-content></ak-skip-to-content>
+        <ak-message-container></ak-message-container>
+
+        ${body}
+    `,
 };
+
 export default config;

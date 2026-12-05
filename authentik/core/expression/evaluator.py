@@ -11,7 +11,6 @@ from authentik.core.expression.exceptions import SkipObjectException
 from authentik.core.models import User
 from authentik.events.models import Event, EventAction
 from authentik.lib.expression.evaluator import BaseEvaluator
-from authentik.lib.utils.errors import exception_to_string
 from authentik.policies.types import PolicyRequest
 
 PROPERTY_MAPPING_TIME = Histogram(
@@ -26,6 +25,8 @@ class PropertyMappingEvaluator(BaseEvaluator):
 
     dry_run: bool
     model: Model
+    # Types the expression may return (besides None); empty allows any type
+    allowed_types: list[type]
     _compiled: CodeType | None = None
 
     def __init__(
@@ -37,6 +38,7 @@ class PropertyMappingEvaluator(BaseEvaluator):
         **kwargs,
     ):
         self.model = model
+        self.allowed_types = []
         if hasattr(model, "name"):
             _filename = model.name
         else:
@@ -69,12 +71,11 @@ class PropertyMappingEvaluator(BaseEvaluator):
         # For dry-run requests we don't save exceptions
         if self.dry_run:
             return
-        error_string = exception_to_string(exc)
         event = Event.new(
             EventAction.PROPERTY_MAPPING_EXCEPTION,
             expression=expression_source,
-            message=error_string,
-        )
+            message="Failed to execute property mapping",
+        ).with_exception(exc)
         if "request" in self._context:
             req: PolicyRequest = self._context["request"]
             if req.http_request:
@@ -86,7 +87,15 @@ class PropertyMappingEvaluator(BaseEvaluator):
 
     def evaluate(self, *args, **kwargs) -> Any:
         with PROPERTY_MAPPING_TIME.labels(mapping_name=self._filename).time():
-            return super().evaluate(*args, **kwargs)
+            value = super().evaluate(*args, **kwargs)
+        if value is None or not self.allowed_types:
+            return value
+        if not isinstance(value, tuple(self.allowed_types)):
+            allowed = ", ".join(t.__name__ for t in self.allowed_types)
+            raise TypeError(
+                f"Property mapping must return one of {allowed}, got {type(value).__name__}"
+            )
+        return value
 
     def compile(self, expression: str | None = None) -> Any:
         if not self._compiled:

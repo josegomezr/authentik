@@ -1,6 +1,5 @@
 import "#elements/messages/MessageContainer";
 import "../ak-textarea-input.js";
-
 import AkTextareaInput from "../ak-textarea-input.js";
 
 import { Meta } from "@storybook/web-components";
@@ -22,7 +21,7 @@ const metadata: Meta<AkTextareaInput> = {
 export default metadata;
 
 const container = (testItem: TemplateResult) =>
-    html` <div style="background: #000; padding: 2em">
+    html` <div style="padding: 2em">
         <style>
             li {
                 display: block;

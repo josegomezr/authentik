@@ -1,10 +1,12 @@
 import "#elements/forms/DeleteBulkForm";
 import "#elements/forms/ModalForm";
-import "#elements/sync/SyncObjectForm";
+import "#components/sync/SyncObjectForm";
+import { aki } from "#common/api/client";
+import { formatUserDisplayName } from "#common/users";
 
-import { DEFAULT_CONFIG } from "#common/api/config";
-
+import { toAdminInterface } from "#elements/router/core/interfaces";
 import { PaginatedResponse, Table, TableColumn } from "#elements/table/Table";
+import { SlottedTemplateResult } from "#elements/types";
 
 import {
     ProvidersApi,
@@ -22,23 +24,21 @@ export class SCIMProviderUserList extends Table<SCIMProviderUser> {
     @property({ type: Number })
     providerId?: number;
 
-    searchEnabled(): boolean {
-        return true;
-    }
+    protected override searchEnabled = true;
 
     expandable = true;
     checkbox = true;
     clearOnRefresh = true;
 
     renderToolbar(): TemplateResult {
-        return html`<ak-forms-modal cancelText=${msg("Close")} ?closeAfterSuccessfulSubmit=${false}>
+        return html`<ak-forms-modal cancelText=${msg("Close")} keep-open-after-submit>
                 <span slot="submit">${msg("Sync")}</span>
                 <span slot="header">${msg("Sync User")}</span>
                 <ak-sync-object-form
                     .provider=${this.providerId}
                     model=${SyncObjectModelEnum.AuthentikCoreModelsUser}
                     .sync=${(data: ProvidersScimSyncObjectCreateRequest) => {
-                        return new ProvidersApi(DEFAULT_CONFIG).providersScimSyncObjectCreate(data);
+                        return aki(ProvidersApi).providersScimSyncObjectCreate(data);
                     }}
                     slot="form"
                 >
@@ -50,11 +50,15 @@ export class SCIMProviderUserList extends Table<SCIMProviderUser> {
 
     renderToolbarSelected(): TemplateResult {
         const disabled = this.selectedElements.length < 1;
+
         return html`<ak-forms-delete-bulk
-            objectLabel=${msg("SCIM User(s)")}
+            verbose-name=${msg("SCIM User", { id: "scim.users.verbose-name.label" })}
+            verbose-name-plural=${msg("SCIM Users", {
+                id: "scim.users.verbose-name-plural.label",
+            })}
             .objects=${this.selectedElements}
             .delete=${(item: SCIMProviderUser) => {
-                return new ProvidersApi(DEFAULT_CONFIG).providersScimUsersDestroy({
+                return aki(ProvidersApi).providersScimUsersDestroy({
                     id: item.id,
                 });
             }}
@@ -66,19 +70,25 @@ export class SCIMProviderUserList extends Table<SCIMProviderUser> {
     }
 
     async apiEndpoint(): Promise<PaginatedResponse<SCIMProviderUser>> {
-        return new ProvidersApi(DEFAULT_CONFIG).providersScimUsersList({
+        return aki(ProvidersApi).providersScimUsersList({
             ...(await this.defaultEndpointConfig()),
             providerId: this.providerId,
         });
     }
 
-    columns(): TableColumn[] {
-        return [new TableColumn(msg("Username")), new TableColumn(msg("ID"))];
+    protected override rowLabel(item: SCIMProviderUser): string {
+        return formatUserDisplayName(item.userObj);
     }
 
-    row(item: SCIMProviderUser): TemplateResult[] {
+    protected columns: TableColumn[] = [
+        // ---
+        [msg("Username")],
+        [msg("ID")],
+    ];
+
+    row(item: SCIMProviderUser): SlottedTemplateResult[] {
         return [
-            html`<a href="#/identity/users/${item.userObj.pk}">
+            html`<a href=${toAdminInterface(`identity/users/${item.userObj.pk}`)}>
                 <div>${item.userObj.username}</div>
                 <small>${item.userObj.name}</small>
             </a>`,
@@ -86,11 +96,7 @@ export class SCIMProviderUserList extends Table<SCIMProviderUser> {
         ];
     }
     renderExpanded(item: SCIMProviderUser): TemplateResult {
-        return html`<td role="cell" colspan="4">
-            <div class="pf-c-table__expandable-row-content">
-                <pre>${JSON.stringify(item.attributes, null, 4)}</pre>
-            </div>
-        </td>`;
+        return html`<pre>${JSON.stringify(item.attributes, null, 4)}</pre>`;
     }
 }
 

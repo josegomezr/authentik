@@ -5,14 +5,16 @@ from contextvars import ContextVar
 from functools import partial
 from uuid import uuid4
 
+from django.contrib.auth import logout
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ImproperlyConfigured
-from django.http import HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse, HttpResponseBadRequest
 from django.utils.deprecation import MiddlewareMixin
 from django.utils.functional import SimpleLazyObject
-from django.utils.translation import override
-from sentry_sdk.api import set_tag
+from django.utils.translation import check_for_language, override
 from structlog.contextvars import STRUCTLOG_KEY_PREFIX
+
+from authentik.lib.tracing import active_tracer
 
 SESSION_KEY_IMPERSONATE_USER = "authentik/impersonate/user"
 SESSION_KEY_IMPERSONATE_ORIGINAL_USER = "authentik/impersonate/original_user"
@@ -46,7 +48,7 @@ async def aget_user(request):
 
 
 class AuthenticationMiddleware(MiddlewareMixin):
-    def process_request(self, request):
+    def process_request(self, request: HttpRequest) -> HttpResponseBadRequest | None:
         if not hasattr(request, "session"):
             raise ImproperlyConfigured(
                 "The Django authentication middleware requires session "
@@ -57,6 +59,12 @@ class AuthenticationMiddleware(MiddlewareMixin):
             )
         request.user = SimpleLazyObject(lambda: get_user(request))
         request.auser = partial(aget_user, request)
+
+        user = request.user
+        if user and user.is_authenticated and not user.is_active:
+            logout(request)
+            return HttpResponseBadRequest()
+        return None
 
 
 class ImpersonateMiddleware:
@@ -87,6 +95,24 @@ class ImpersonateMiddleware:
         return self.get_response(request)
 
 
+class LocaleOverrideMiddleware:
+    """Honor an explicit `?locale=` query parameter (a dev/test aid), validated against
+    the supported languages. Runs after every other locale source so that the web UI,
+    which reads the same parameter client-side, cannot disagree with the rendered shell."""
+
+    get_response: Callable[[HttpRequest], HttpResponse]
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]):
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        locale = request.GET.get("locale")
+        if locale and check_for_language(locale):
+            with override(locale):
+                return self.get_response(request)
+        return self.get_response(request)
+
+
 class RequestIDMiddleware:
     """Add a unique ID to every request"""
 
@@ -101,7 +127,7 @@ class RequestIDMiddleware:
             request.request_id = request_id
             CTX_REQUEST_ID.set(request_id)
             CTX_HOST.set(request.get_host())
-            set_tag("authentik.request_id", request_id)
+            active_tracer().set_tag("authentik.request_id", request_id)
         if hasattr(request, "user") and getattr(request.user, "is_authenticated", False):
             CTX_AUTH_VIA.set("session")
         else:

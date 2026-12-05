@@ -1,31 +1,32 @@
-import { AkControlElement } from "#elements/AkControlElement";
+import PFFormControl from "@patternfly/patternfly/components/FormControl/form-control.css";
+import PFInputGroup from "@patternfly/patternfly/components/InputGroup/input-group.css";
+
+import { AKControlElement } from "#elements/ControlElement";
 import { type Spread } from "#elements/types";
+import { ifPresent } from "#elements/utils/attributes";
 
 import { FooterLink } from "@goauthentik/api";
 
 import { spread } from "@open-wc/lit-helpers";
 
 import { msg } from "@lit/localize";
-import { css, html } from "lit";
+import { css, html, LitElement } from "lit";
 import { customElement, property, queryAll } from "lit/decorators.js";
-import { ifDefined } from "lit/directives/if-defined.js";
-
-import PFFormControl from "@patternfly/patternfly/components/FormControl/form-control.css";
-import PFInputGroup from "@patternfly/patternfly/components/InputGroup/input-group.css";
-import PFBase from "@patternfly/patternfly/patternfly-base.css";
 
 export interface IFooterLinkInput {
     footerLink: FooterLink;
 }
 
 const LEGAL_SCHEMES = ["http://", "https://", "mailto:"];
+
 const hasLegalScheme = (url: string) =>
     LEGAL_SCHEMES.some((scheme) => url.substr(0, scheme.length).toLowerCase() === scheme);
 
 @customElement("ak-admin-settings-footer-link")
-export class FooterLinkInput extends AkControlElement<FooterLink> {
+export class FooterLinkInput extends AKControlElement<FooterLink> {
+    static shadowRootOptions = { ...LitElement.shadowRootOptions, delegatesFocus: true };
+
     static styles = [
-        PFBase,
         PFInputGroup,
         PFFormControl,
         css`
@@ -45,14 +46,18 @@ export class FooterLinkInput extends AkControlElement<FooterLink> {
     @queryAll(".ak-form-control")
     controls?: HTMLInputElement[];
 
-    json() {
+    @property({ type: String })
+    public name: string | null = null;
+
+    toJSON(): FooterLink {
         return Object.fromEntries(
             Array.from(this.controls ?? []).map((control) => [control.name, control.value]),
         ) as unknown as FooterLink;
     }
 
-    get isValid() {
-        const href = this.json()?.href ?? "";
+    get valid() {
+        const href = this.toJSON()?.href ?? "";
+
         return hasLegalScheme(href) && URL.canParse(href);
     }
 
@@ -75,7 +80,7 @@ export class FooterLinkInput extends AkControlElement<FooterLink> {
             <input
                 type="url"
                 @change=${onChange}
-                value="${ifDefined(this.footerLink.href ?? undefined)}"
+                value="${ifPresent(this.footerLink.href)}"
                 class="pf-c-form-control ak-form-control pf-m-monospace"
                 autocomplete="off"
                 required

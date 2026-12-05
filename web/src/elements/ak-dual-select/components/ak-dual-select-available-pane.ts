@@ -1,18 +1,16 @@
+import { DualSelectEvent } from "../events.js";
 import { DualSelectEventType, DualSelectPair } from "../types.js";
 import { availablePaneStyles, listStyles } from "./styles.js";
+import PFButton from "@patternfly/patternfly/components/Button/button.css";
+import PFDualListSelector from "@patternfly/patternfly/components/DualListSelector/dual-list-selector.css";
 
 import { AKElement } from "#elements/Base";
-import { CustomEmitterElement } from "#elements/utils/eventEmitter";
 
 import { html, nothing, PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { classMap } from "lit/directives/class-map.js";
 import { map } from "lit/directives/map.js";
 import { createRef, ref } from "lit/directives/ref.js";
-
-import PFButton from "@patternfly/patternfly/components/Button/button.css";
-import PFDualListSelector from "@patternfly/patternfly/components/DualListSelector/dual-list-selector.css";
-import PFBase from "@patternfly/patternfly/patternfly-base.css";
 
 const hostAttributes = [
     ["aria-labelledby", "dual-list-selector-available-pane-status"],
@@ -21,32 +19,32 @@ const hostAttributes = [
 ] as const satisfies Array<[string, string]>;
 
 /**
+ * @fires ak-dual-select-available-move-changed - When the list of "to move" entries changed.
+ *   Includes the current * `toMove` content.
+ * @fires ak-dual-select-add-one - Double-click with the element clicked on.
+ * @property {DualSelectPair[]} options - The full list of key/value pairs that are currently
+ *   available to be selected.
+ * @property {Set<string | number>} selected - A set of keys that are currently selected, so they
+ *   can be marked as such.
+ *
+ *   It is not expected that the `ak-dual-select-available-move-changed` event will be used;
+ *   instead, the attribute will be read by the parent when a control is clicked.
  * @element ak-dual-select-available-panel
  *
  * The "available options" or "left" pane in a dual-list multi-select. It receives from its parent a
- * list of options to show *now*, the list of all "selected" options, and maintains an internal list
+ * list of options to show _now_, the list of all "selected" options, and maintains an internal list
  * of objects selected to move. "selected" options are marked with a checkmark to show they're
  * already in the "selected" collection and would be pointless to move.
- *
- * @fires ak-dual-select-available-move-changed - When the list of "to move" entries changed.
- * Includes the current * `toMove` content.
- *
- * @fires ak-dual-select-add-one - Double-click with the element clicked on.
- *
- * It is not expected that the `ak-dual-select-available-move-changed` event will be used; instead,
- * the attribute will be read by the parent when a control is clicked.
  */
 @customElement("ak-dual-select-available-pane")
-export class AkDualSelectAvailablePane extends CustomEmitterElement<DualSelectEventType>(
-    AKElement,
-) {
-    static styles = [PFBase, PFButton, PFDualListSelector, listStyles, availablePaneStyles];
+export class AkDualSelectAvailablePane extends AKElement {
+    static styles = [PFButton, PFDualListSelector, listStyles, availablePaneStyles];
 
     //#region Properties
 
     /* The array of key/value pairs this pane is currently showing */
     @property({ type: Array })
-    readonly options: DualSelectPair[] = [];
+    public options?: DualSelectPair[];
 
     /**
      * A set (set being easy for lookups) of keys with all the pairs selected,
@@ -54,7 +52,7 @@ export class AkDualSelectAvailablePane extends CustomEmitterElement<DualSelectEv
      * can be marked and their clicks ignored.
      */
     @property({ type: Object })
-    readonly selected: Set<string> = new Set();
+    public selected: Set<string | number> = new Set();
 
     //#endregion
 
@@ -69,17 +67,23 @@ export class AkDualSelectAvailablePane extends CustomEmitterElement<DualSelectEv
      * moved (removed) if the user so requests.
      */
     @state()
-    public toMove: Set<string> = new Set();
+    public toMove: Set<string | number> = new Set();
 
     //#endregion
 
     //#region Refs
 
-    protected listRef = createRef<HTMLDivElement>();
+    #listRef = createRef<HTMLDivElement>();
+
+    #scrollAnimationFrame = -1;
+
+    #scrollIntoView = (): void => {
+        this.#listRef.value?.scrollTo(0, 0);
+    };
 
     //#region Lifecycle
 
-    connectedCallback() {
+    public overrideconnectedCallback() {
         super.connectedCallback();
 
         for (const [attr, value] of hostAttributes) {
@@ -89,9 +93,11 @@ export class AkDualSelectAvailablePane extends CustomEmitterElement<DualSelectEv
         }
     }
 
-    protected updated(changed: PropertyValues<this>) {
-        if (changed.has("options")) {
-            this.listRef.value?.scrollTo(0, 0);
+    protected override updated(changed: PropertyValues<this>) {
+        if (changed.has("options") && this.options?.length) {
+            cancelAnimationFrame(this.#scrollAnimationFrame);
+
+            this.#scrollAnimationFrame = requestAnimationFrame(this.#scrollIntoView);
         }
     }
 
@@ -109,7 +115,7 @@ export class AkDualSelectAvailablePane extends CustomEmitterElement<DualSelectEv
 
     //#region Event Listeners
 
-    #clickListener(key: string): void {
+    #clickListener(key: string | number): void {
         if (this.selected.has(key)) return;
 
         if (this.toMove.has(key)) {
@@ -118,21 +124,20 @@ export class AkDualSelectAvailablePane extends CustomEmitterElement<DualSelectEv
             this.toMove.add(key);
         }
 
-        this.dispatchCustomEvent(
-            DualSelectEventType.MoveChanged,
-            Array.from(this.toMove.values()).sort(),
-        );
+        const moved = [...this.toMove].sort();
 
-        this.dispatchCustomEvent(DualSelectEventType.Move);
+        this.dispatchEvent(new DualSelectEvent(DualSelectEventType.MoveChanged, moved));
+
+        this.dispatchEvent(new DualSelectEvent(DualSelectEventType.Move));
 
         // Necessary because updating a map won't trigger a state change
         this.requestUpdate();
     }
 
-    #moveListener(key: string): void {
+    #moveListener(key: string | number): void {
         this.toMove.delete(key);
 
-        this.dispatchCustomEvent(DualSelectEventType.AddOne, key);
+        this.dispatchEvent(new DualSelectEvent(DualSelectEventType.AddOne, key));
         this.requestUpdate();
     }
 
@@ -145,7 +150,7 @@ export class AkDualSelectAvailablePane extends CustomEmitterElement<DualSelectEv
 
     render() {
         return html`
-            <div ${ref(this.listRef)} class="pf-c-dual-list-selector__menu">
+            <div ${ref(this.#listRef)} class="pf-c-dual-list-selector__menu">
                 <ul class="pf-c-dual-list-selector__list">
                     ${map(this.options, ([key, label]) => {
                         const selected = classMap({
@@ -165,12 +170,17 @@ export class AkDualSelectAvailablePane extends CustomEmitterElement<DualSelectEv
                                 <span class="pf-c-dual-list-selector__item">
                                     <span class="pf-c-dual-list-selector__item-main">
                                         <span class="pf-c-dual-list-selector__item-text"
-                                            ><span>${label}</span>${this.selected.has(key)
-                                                ? html`<span
-                                                      class="pf-c-dual-list-selector__item-text-selected-indicator"
-                                                      ><i class="fa fa-check"></i
-                                                  ></span>`
-                                                : nothing}</span
+                                            ><span>${label}</span>${
+                                                this.selected.has(key)
+                                                    ? html`<span
+                                                          class="pf-c-dual-list-selector__item-text-selected-indicator"
+                                                          ><i
+                                                              class="fa fa-check"
+                                                              aria-hidden="true"
+                                                          ></i
+                                                      ></span>`
+                                                    : nothing
+                                            }</span
                                         ></span
                                     ></span
                                 >

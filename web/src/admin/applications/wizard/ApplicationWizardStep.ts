@@ -1,10 +1,6 @@
-import {
-    ApplicationTransactionValidationError,
-    type ApplicationWizardState,
-    type ApplicationWizardStateUpdate,
-} from "./types.js";
-
-import { serializeForm } from "#elements/forms/Form";
+import { reportValidityDeep } from "#elements/forms/FormGroup";
+import { serializeForm } from "#elements/forms/serialization";
+import { settleFormFields } from "#elements/forms/settle-form-fields";
 
 import {
     NavigationEventInit,
@@ -13,70 +9,98 @@ import {
 } from "#components/ak-wizard/events";
 import { WizardStep } from "#components/ak-wizard/WizardStep";
 
-import { styles } from "#admin/applications/wizard/ApplicationWizardFormStepStyles.styles";
+import { ApplicationWizardStyles } from "#admin/applications/wizard/ApplicationWizardFormStepStyles.styles";
+import {
+    type ApplicationWizardContext,
+    type ApplicationWizardContextUpdate,
+} from "#admin/applications/wizard/steps/providers/shared";
 
-import { ValidationError } from "@goauthentik/api";
+import { ApplicationRequest } from "@goauthentik/api";
 
 import { msg } from "@lit/localize";
-import { property, query } from "lit/decorators.js";
+import { property } from "lit/decorators.js";
 
-export class ApplicationWizardStep<T = Record<string, unknown>> extends WizardStep {
-    static styles = [...WizardStep.styles, ...styles];
+export interface ApplicationDispatchInit {
+    update?: ApplicationWizardContextUpdate | null;
+    destination?: string | null;
+    details?: NavigationEventInit | null;
+}
+
+/**
+ * Base class for application wizard steps. Provides common functionality such as form handling and
+ * wizard state management.
+ *
+ * @property wizard - The current state of the application wizard, shared across all steps.
+ */
+export abstract class ApplicationWizardStep<T = Partial<ApplicationRequest>> extends WizardStep {
+    static styles = [...WizardStep.styles, ...ApplicationWizardStyles];
 
     @property({ type: Object, attribute: false })
-    wizard!: ApplicationWizardState;
+    public wizard!: ApplicationWizardContext;
 
-    // As recommended in [WizardStep](../../../components/ak-wizard/WizardStep.ts), we override
-    // these fields and provide them to all the child classes.
-    wizardTitle = msg("New application");
-    wizardDescription = msg("Create a new application and configure a provider for it.");
-    canCancel = true;
+    protected override wizardTitle = msg("New application");
+    protected override wizardDescription = msg(
+        "Create a new application and configure a provider for it.",
+    );
+    public canCancel = true;
 
     // This should be overridden in the children for more precise targeting.
-    @query("form")
-    form!: HTMLFormElement;
+    public get form(): HTMLFormElement | null {
+        return this.renderRoot.querySelector("form");
+    }
 
-    get formValues(): T {
+    public override settled(): Promise<void> {
+        const { form } = this;
+
+        return form ? settleFormFields(form) : Promise.resolve();
+    }
+
+    /**
+     * @todo This defaults to true when the form is not yet available
+     *   to ease the migration of existing wizards. This behavior should be removed.
+     */
+    public reportValidity(): boolean {
+        const { form } = this;
+
+        if (!form) return true;
+
+        return reportValidityDeep(form);
+    }
+
+    /**
+     * @todo This defaults to true when the form is not yet available
+     *   to ease the migration of existing wizards. This behavior should be removed.
+     */
+    public checkValidity(): boolean {
+        const { form } = this;
+
+        if (!form) return true;
+
+        return form.checkValidity();
+    }
+
+    protected get formValues(): T {
+        if (!this.form) {
+            throw new TypeError("Form reference is not set");
+        }
+
         return serializeForm<T>([
             ...this.form.querySelectorAll("ak-form-element-horizontal"),
             ...this.form.querySelectorAll("[data-ak-control]"),
         ]);
     }
 
-    protected removeErrors(
-        keyToDelete: keyof ApplicationTransactionValidationError,
-    ): ValidationError | undefined {
-        if (!this.wizard.errors) {
-            return undefined;
-        }
-        const empty = {};
-        const errors = Object.entries(this.wizard.errors).reduce(
-            (acc, [key, value]) =>
-                key === keyToDelete ||
-                value === undefined ||
-                (Array.isArray(this.wizard?.errors?.[key]) && this.wizard.errors[key].length === 0)
-                    ? acc
-                    : { ...acc, [key]: value },
-            empty,
-        );
-        return errors;
-    }
-
     // This pattern became visible during development, and the order is important: wizard updating
     // and validation must complete before navigation is attempted.
-    public handleUpdate(
-        update?: ApplicationWizardStateUpdate,
-        destination?: string,
-        enable?: NavigationEventInit,
-    ) {
+    public dispatchEvents({ update, destination, details }: ApplicationDispatchInit): void {
         // Inform ApplicationWizard of content state
         if (update) {
             this.dispatchEvent(new WizardUpdateEvent(update));
         }
 
         // Inform WizardStepManager of steps state
-        if (destination || enable) {
-            this.dispatchEvent(new WizardNavigationEvent(destination, enable));
+        if (destination || details) {
+            this.dispatchEvent(new WizardNavigationEvent(details, destination));
         }
     }
 }

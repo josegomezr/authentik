@@ -3,7 +3,7 @@
 from rest_framework import mixins
 from rest_framework.viewsets import GenericViewSet, ModelViewSet
 
-from authentik.core.api.groups import GroupMemberSerializer
+from authentik.core.api.groups import PartialUserSerializer
 from authentik.core.api.used_by import UsedByMixin
 from authentik.core.api.utils import ModelSerializer
 from authentik.flows.api.stages import StageSerializer
@@ -31,6 +31,7 @@ class AuthenticatorEmailStageSerializer(StageSerializer):
             "token_expiry",
             "template",
         ]
+        extra_kwargs = {"password": {"write_only": True}}
 
 
 class AuthenticatorEmailStageViewSet(UsedByMixin, ModelViewSet):
@@ -46,7 +47,7 @@ class AuthenticatorEmailStageViewSet(UsedByMixin, ModelViewSet):
 class EmailDeviceSerializer(ModelSerializer):
     """Serializer for email authenticator devices"""
 
-    user = GroupMemberSerializer(read_only=True)
+    user = PartialUserSerializer(read_only=True)
 
     class Meta:
         model = EmailDevice

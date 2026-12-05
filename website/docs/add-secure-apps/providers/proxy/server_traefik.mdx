@@ -5,7 +5,7 @@ import Tabs from "@theme/Tabs";
 
 The configuration templates shown below apply to both single-application and domain-level forward auth.
 
-import Placeholders from "./__placeholders.md";
+import Placeholders from "./__placeholders.mdx";
 
 <Placeholders />
 
@@ -13,26 +13,26 @@ import Placeholders from "./__placeholders.md";
   defaultValue="standalone-traefik"
   values={[
     {label: 'Standalone traefik', value: 'standalone-traefik'},
-    {label: 'docker-compose', value: 'docker-compose'},
+    {label: 'Docker Compose', value: 'docker-compose'},
     {label: 'Ingress', value: 'ingress'},
   ]}>
   <TabItem value="standalone-traefik">
 
-import TraefikStandalone from "./_traefik_standalone.md";
+import TraefikStandalone from "./_traefik_standalone.mdx";
 
 <TraefikStandalone />
 
   </TabItem>
   <TabItem value="docker-compose">
 
-import TraefikCompose from "./_traefik_compose.md";
+import TraefikCompose from "./_traefik_compose.mdx";
 
 <TraefikCompose />
 
   </TabItem>
   <TabItem value="ingress">
 
-import TraefikIngress from "./_traefik_ingress.md";
+import TraefikIngress from "./_traefik_ingress.mdx";
 
 <TraefikIngress />
 

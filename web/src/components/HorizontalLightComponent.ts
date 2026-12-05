@@ -1,26 +1,40 @@
 import "#elements/forms/HorizontalFormElement";
+import { SlottedTemplateResult } from "../elements/types";
 
 import { AKElement, type AKElementProps } from "#elements/Base";
+import { FocusTarget } from "#elements/utils/focus";
 
-import { html, nothing, TemplateResult } from "lit";
+import { ErrorProp } from "#components/ak-field-errors";
+import { AKLabel } from "#components/ak-label";
+
+import { IDGenerator } from "@goauthentik/core/id";
+
+import { html, PropertyValues } from "lit";
 import { property } from "lit/decorators.js";
-
-type HelpType = TemplateResult | typeof nothing;
+import { guard } from "lit/directives/guard.js";
 
 export interface HorizontalLightComponentProps<T> extends AKElementProps {
     name: string;
-    label?: string;
+    label: string | null;
     required?: boolean;
-    help?: string;
-    bighelp?: TemplateResult | TemplateResult[];
+    help: string | null;
+    bighelp?: SlottedTemplateResult | SlottedTemplateResult[];
     hidden?: boolean;
     invalid?: boolean;
-    errorMessages?: string[];
+    errorMessages?: ErrorProp[];
     value?: T;
     inputHint?: string;
 }
 
-export class HorizontalLightComponent<T> extends AKElement {
+export abstract class HorizontalLightComponent<T>
+    extends AKElement
+    implements HorizontalLightComponentProps<T>
+{
+    static shadowRootOptions = {
+        ...AKElement.shadowRootOptions,
+        delegatesFocus: true,
+    };
+
     // Render into the lightDOM. This effectively erases the shadowDOM nature of this component, but
     // we're not actually using that and, for the meantime, we need the form handlers to be able to
     // find the children of this component.
@@ -32,9 +46,18 @@ export class HorizontalLightComponent<T> extends AKElement {
         return this;
     }
 
+    protected autofocusTarget = new FocusTarget();
+
+    public override focus = this.autofocusTarget.focus;
+
+    public override role = "presentation";
+
+    //#region Properties
+
     /**
      * The name attribute for the form element
-     * @property
+     *
+     * @property *
      * @attribute
      */
     @property({ type: String, reflect: true })
@@ -42,43 +65,61 @@ export class HorizontalLightComponent<T> extends AKElement {
 
     /**
      * The label for the input control
-     * @property
+     *
+     * @property *
      * @attribute
      */
-    @property({ type: String, reflect: true })
-    label = "";
+    @property({ type: String })
+    label: string | null = null;
 
     /**
-     * @property
+     * @property *
      * @attribute
      */
-    @property({ type: Boolean, reflect: true })
-    required = false;
+    @property({ type: Boolean, reflect: false })
+    public get required() {
+        return this.ariaRequired === "true";
+    }
+
+    public set required(value: boolean) {
+        this.ariaRequired = value ? "true" : "false";
+    }
+
+    @property({ type: Boolean })
+    public autofocus: boolean = false;
 
     /**
      * Help text to display below the form element. Optional
-     * @property
+     *
+     * @property *
      * @attribute
      */
-    @property({ type: String, reflect: true })
-    help = "";
+    @property({ reflect: false })
+    help: string | null = null;
 
     /**
      * Extended help content. Optional. Expects to be a TemplateResult
+     *
      * @property
      */
     @property({ type: Object })
-    bighelp?: TemplateResult | TemplateResult[];
+    bighelp?: SlottedTemplateResult | SlottedTemplateResult[];
 
     /**
-     * @property
+     * @property *
      * @attribute
      */
-    @property({ type: Boolean, reflect: true })
-    hidden = false;
+    @property({ type: Boolean })
+    public get hidden() {
+        return this.ariaHidden === "true";
+    }
+
+    public set hidden(value: boolean) {
+        this.ariaHidden = value ? "true" : "false";
+    }
 
     /**
-     * @property
+     * @property *
      * @attribute
      */
     @property({ type: Boolean, reflect: true })
@@ -88,50 +129,116 @@ export class HorizontalLightComponent<T> extends AKElement {
      * @property
      */
     @property({ attribute: false })
-    errorMessages: string[] = [];
+    public errorMessages?: ErrorProp[];
 
     /**
-     * @attribute
      * @property
      */
     @property({ attribute: false })
-    value?: T;
+    public value?: T;
 
     /**
      * Input hint.
-     *   - `code`: uses a monospace font and disables spellcheck & autocomplete
-     * @property
+     *
+     * - `code`: uses a monospace font and disables spellcheck & autocomplete
+     *
+     * @property *
      * @attribute
      */
     @property({ type: String, attribute: "input-hint" })
-    inputHint = "";
+    inputHint?: string;
 
-    protected renderControl() {
-        throw new Error("Must be implemented in a subclass");
+    #fieldID = IDGenerator.elementID().toString();
+    protected helpID = `field-help-${this.#fieldID}`;
+    protected labelID = `field-label-${this.#fieldID}`;
+
+    /**
+     * A unique ID to associate with the input and label.
+     *
+     * @property
+     */
+    @property({ type: String, reflect: false })
+    public get fieldID() {
+        return this.#fieldID;
     }
 
-    renderHelp(): HelpType[] {
-        const bigHelp: HelpType[] = Array.isArray(this.bighelp)
-            ? this.bighelp
-            : [this.bighelp ?? nothing];
-        return [
-            this.help ? html`<p class="pf-c-form__helper-text">${this.help}</p>` : nothing,
-            ...bigHelp,
-        ];
+    public set fieldID(value: string) {
+        this.#fieldID = value;
+        this.helpID = `field-help-${this.#fieldID}`;
+        this.labelID = `field-label-${this.#fieldID}`;
+    }
+
+    //#endregion
+
+    //#region Lifecycle
+
+    public override connectedCallback() {
+        super.connectedCallback();
+        this.setAttribute("aria-labelledby", this.labelID);
+
+        this.addEventListener("focus", this.autofocusTarget.toEventListener());
+    }
+
+    protected override firstUpdated(changedProperties: PropertyValues<this>): void {
+        super.firstUpdated(changedProperties);
+
+        if (this.autofocus) {
+            requestAnimationFrame(() => {
+                this.autofocusTarget.focus();
+            });
+        }
+    }
+
+    public toJSON(): T | undefined {
+        return this.value;
+    }
+
+    //#endregion
+
+    //#region Rendering
+
+    /**
+     * Render the control element, e.g. an input, textarea, select, etc.
+     */
+    protected abstract renderControl(): SlottedTemplateResult;
+
+    protected renderHelp(): SlottedTemplateResult | SlottedTemplateResult[] {
+        const { help, bighelp } = this;
+
+        return guard([help, bighelp], () => {
+            const bigHelp: SlottedTemplateResult[] = Array.isArray(this.bighelp)
+                ? this.bighelp
+                : [this.bighelp ?? null];
+
+            return [
+                this.help ? html`<p class="pf-c-form__helper-text">${this.help}</p>` : null,
+                ...bigHelp,
+            ].filter(Boolean);
+        });
     }
 
     render() {
-        // prettier-ignore
         return html`<ak-form-element-horizontal
-            label=${this.label}
+            .fieldID=${this.fieldID}
             ?required=${this.required}
             ?hidden=${this.hidden}
             name=${this.name}
+            role="presentation"
             .errorMessages=${this.errorMessages}
-            ?invalid=${this.invalid}
-            >
-              ${this.renderControl()}
-              ${this.renderHelp()}
+            >${AKLabel(
+                {
+                    id: this.labelID,
+                    className: "pf-c-form__group-label",
+                    slot: "label",
+                    htmlFor: this.fieldID,
+                    required: this.required,
+                },
+                this.label || "",
+            )}
+            ${this.renderControl()}
+            <div id=${this.helpID} part="help">${this.renderHelp()}</div>
         </ak-form-element-horizontal> `;
     }
+
+    //#endregion
 }

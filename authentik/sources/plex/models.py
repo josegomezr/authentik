@@ -19,7 +19,10 @@ from authentik.core.models import (
 from authentik.core.types import UILoginButton, UserSettingSerializer
 from authentik.flows.challenge import Challenge, ChallengeResponse
 from authentik.lib.generators import generate_id
+from authentik.lib.utils.time import fqdn_rand
 from authentik.stages.identification.stage import LoginChallengeMixin
+from authentik.tasks.schedules.common import ScheduleSpec
+from authentik.tasks.schedules.models import ScheduledModel
 
 
 class PlexAuthenticationChallenge(LoginChallengeMixin, Challenge):
@@ -36,7 +39,7 @@ class PlexAuthenticationChallengeResponse(ChallengeResponse):
     component = CharField(default="ak-source-plex")
 
 
-class PlexSource(Source):
+class PlexSource(ScheduledModel, Source):
     """Authenticate against plex.tv"""
 
     client_id = models.TextField(
@@ -72,6 +75,19 @@ class PlexSource(Source):
     def property_mapping_type(self) -> type[PropertyMapping]:
         return PlexSourcePropertyMapping
 
+    @property
+    def schedule_specs(self) -> list[ScheduleSpec]:
+        from authentik.sources.plex.tasks import check_plex_token
+
+        return [
+            ScheduleSpec(
+                actor=check_plex_token,
+                uid=self.slug,
+                args=(self.pk,),
+                crontab=f"{fqdn_rand(self.pk)} */3 * * *",
+            ),
+        ]
+
     def get_base_user_properties(self, info: dict[str, Any], **kwargs):
         return {
             "username": info.get("username"),
@@ -88,7 +104,7 @@ class PlexSource(Source):
     def icon_url(self) -> str:
         icon = super().icon_url
         if not icon:
-            icon = static("authentik/sources/plex.svg")
+            icon = static("authentik/sources/plex/light.svg")
         return icon
 
     def ui_login_button(self, request: HttpRequest) -> UILoginButton:
@@ -100,8 +116,10 @@ class PlexSource(Source):
                     "slug": self.slug,
                 }
             ),
-            icon_url=self.icon_url,
+            icon_url=self.get_icon_url(request, use_cache=False) or self.icon_url,
+            icon_themed_urls=self.get_icon_themed_urls(request, use_cache=False),
             name=self.name,
+            promoted=self.promoted,
         )
 
     def ui_user_settings(self) -> UserSettingSerializer | None:
@@ -111,6 +129,7 @@ class PlexSource(Source):
                 "component": "ak-user-settings-source-plex",
                 "configure_url": self.client_id,
                 "icon_url": self.icon_url,
+                "icon_themed_urls": self.icon_themed_urls,
             }
         )
 
@@ -121,6 +140,8 @@ class PlexSource(Source):
 
 class PlexSourcePropertyMapping(PropertyMapping):
     """Map Plex properties to User of Group object attributes"""
+
+    expression_allowed_types = [dict]
 
     @property
     def component(self) -> str:

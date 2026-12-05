@@ -1,14 +1,23 @@
-import "#admin/common/ak-crypto-certificate-search";
-import "#admin/common/ak-flow-search/ak-flow-search";
-import "#components/ak-toggle-group";
+import "#components/ak-text-input";
+import "#components/ak-radio-input";
+import "#components/ak-switch-input";
+import "#elements/ToggleGroup";
 import "#elements/ak-dual-select/ak-dual-select-dynamic-selected-provider";
 import "#elements/forms/FormGroup";
 import "#elements/forms/HorizontalFormElement";
 import "#elements/forms/SearchSelect/index";
 import "#elements/utils/TimeDeltaHelp";
-
 import { propertyMappingsProvider, propertyMappingsSelector } from "./ProxyProviderFormHelpers.js";
 
+import { ToggleGroupEvent } from "#elements/ToggleGroup";
+
+import { AKCertificateSearch } from "#admin/common/AKCertificateSearch";
+import { TLSKeyTypes } from "#admin/common/certificate-key-types";
+import {
+    AKAuthenticationFlowField,
+    AKAuthorizationFlowField,
+    AKInvalidationFlowField,
+} from "#admin/providers/components/flow-fields";
 import {
     oauth2ProviderSelector,
     oauth2ProvidersProvider,
@@ -18,12 +27,7 @@ import {
     oauth2SourcesSelector,
 } from "#admin/providers/oauth2/OAuth2Sources";
 
-import {
-    FlowsInstancesListDesignationEnum,
-    ProxyMode,
-    ProxyProvider,
-    ValidationError,
-} from "@goauthentik/api";
+import { ProxyMode, ProxyProvider, ValidationError } from "@goauthentik/api";
 
 import { match } from "ts-pattern";
 
@@ -31,8 +35,8 @@ import { msg } from "@lit/localize";
 import { html, nothing } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
 
-export type ProxyModeValue = { value: ProxyMode };
-export type SetMode = (ev: CustomEvent<ProxyModeValue>) => void;
+export type SetMode = (ev: ToggleGroupEvent<ProxyMode>) => void;
+
 export type SetShowHttpBasic = (ev: Event) => void;
 
 export interface ProxyModeExtraArgs {
@@ -46,7 +50,7 @@ function renderHttpBasic(provider: Partial<ProxyProvider>) {
     return html`<ak-text-input
             name="basicAuthUserAttribute"
             label=${msg("HTTP-Basic Username Key")}
-            value="${ifDefined(provider?.basicAuthUserAttribute)}"
+            value="${ifDefined(provider.basicAuthUserAttribute)}"
             help=${msg(
                 "User/Group Attribute used for the user part of the HTTP-Basic Header. If not set, the user's Email address is used.",
             )}
@@ -57,7 +61,7 @@ function renderHttpBasic(provider: Partial<ProxyProvider>) {
         <ak-text-input
             name="basicAuthPasswordAttribute"
             label=${msg("HTTP-Basic Password Key")}
-            value="${ifDefined(provider?.basicAuthPasswordAttribute)}"
+            value="${ifDefined(provider.basicAuthPasswordAttribute)}"
             help=${msg("User/Group Attribute used for the password part of the HTTP-Basic Header.")}
             input-hint="code"
         >
@@ -77,7 +81,7 @@ function renderModeSelector(mode: ProxyMode, onSet: SetMode) {
     </ak-toggle-group>`;
 }
 
-function renderProxySettings(provider: Partial<ProxyProvider>, errors?: ValidationError) {
+function renderProxySettings(provider: Partial<ProxyProvider> = {}, errors: ValidationError = {}) {
     return html`<p class="pf-u-mb-xl">
             ${msg(
                 "This provider will behave like a transparent reverse-proxy, except requests must be authenticated. If your upstream application uses HTTPS, make sure to connect to the outpost using HTTPS as well.",
@@ -86,34 +90,41 @@ function renderProxySettings(provider: Partial<ProxyProvider>, errors?: Validati
         <ak-text-input
             name="externalHost"
             label=${msg("External host")}
-            value="${ifDefined(provider?.externalHost)}"
+            input-hint="code"
+            inputmode="url"
+            placeholder=${msg("https://...")}
+            value="${ifDefined(provider.externalHost)}"
             required
-            .errorMessages=${errors?.externalHost ?? []}
+            .errorMessages=${errors.externalHost}
             help=${msg(
                 "The external URL you'll access the application at. Include any non-standard port.",
             )}
-            input-hint="code"
         ></ak-text-input>
         <ak-text-input
             name="internalHost"
             label=${msg("Internal host")}
-            value="${ifDefined(provider?.internalHost)}"
-            required
-            .errorMessages=${errors?.internalHost ?? []}
-            help=${msg("Upstream host that the requests are forwarded to.")}
             input-hint="code"
+            inputmode="url"
+            placeholder=${msg("http(s)://...")}
+            value="${ifDefined(provider.internalHost)}"
+            required
+            .errorMessages=${errors.internalHost}
+            help=${msg("Upstream host that the requests are forwarded to.")}
         ></ak-text-input>
 
         <ak-switch-input
             name="internalHostSslValidation"
             label=${msg("Internal host SSL Validation")}
-            ?checked=${provider?.internalHostSslValidation ?? true}
+            ?checked=${provider.internalHostSslValidation ?? true}
             help=${msg("Validate SSL Certificates of upstream servers.")}
         >
         </ak-switch-input>`;
 }
 
-function renderForwardSingleSettings(provider: Partial<ProxyProvider>, errors?: ValidationError) {
+function renderForwardSingleSettings(
+    provider: Partial<ProxyProvider> = {},
+    errors: ValidationError = {},
+) {
     return html`<p class="pf-u-mb-xl">
             ${msg(
                 "Use this provider with nginx's auth_request or traefik's forwardAuth. Each application/domain needs its own provider. Additionally, on each domain, /outpost.goauthentik.io must be routed to the outpost (when using a managed outpost, this is done for you).",
@@ -122,17 +133,22 @@ function renderForwardSingleSettings(provider: Partial<ProxyProvider>, errors?: 
         <ak-text-input
             name="externalHost"
             label=${msg("External host")}
-            value="${ifDefined(provider?.externalHost)}"
+            input-hint="code"
+            inputmode="url"
+            placeholder=${msg("https://...")}
+            value="${ifDefined(provider.externalHost)}"
             required
-            .errorMessages=${errors?.externalHost ?? []}
+            .errorMessages=${errors.externalHost}
             help=${msg(
                 "The external URL you'll access the application at. Include any non-standard port.",
             )}
-            input-hint="code"
         ></ak-text-input>`;
 }
 
-function renderForwardDomainSettings(provider: Partial<ProxyProvider>, errors?: ValidationError) {
+function renderForwardDomainSettings(
+    provider: Partial<ProxyProvider> = {},
+    errors: ValidationError = {},
+) {
     return html`<p class="pf-u-mb-xl">
             ${msg(
                 "Use this provider with nginx's auth_request or traefik's forwardAuth. Only a single provider is required per root domain. You can't do per-application authorization, but you don't have to create a provider for each application.",
@@ -152,9 +168,12 @@ function renderForwardDomainSettings(provider: Partial<ProxyProvider>, errors?: 
         <ak-text-input
             name="externalHost"
             label=${msg("Authentication URL")}
-            value="${provider?.externalHost ?? window.location.origin}"
+            input-hint="code"
+            inputmode="url"
+            placeholder=${msg("https://...")}
+            value="${provider.externalHost ?? window.location.origin}"
             required
-            .errorMessages=${errors?.externalHost ?? []}
+            .errorMessages=${errors.externalHost}
             help=${msg(
                 "The external URL you'll authenticate at. The authentik core server should be reachable under this URL.",
             )}
@@ -162,10 +181,12 @@ function renderForwardDomainSettings(provider: Partial<ProxyProvider>, errors?: 
 
         <ak-text-input
             label=${msg("Cookie domain")}
+            input-hint="code"
+            placeholder=${msg("domain.tld")}
             name="cookieDomain"
-            value="${ifDefined(provider?.cookieDomain)}"
+            value="${ifDefined(provider.cookieDomain)}"
             required
-            .errorMessages=${errors?.cookieDomain ?? []}
+            .errorMessages=${errors.cookieDomain}
             help=${msg(
                 "Set this to the domain you wish the authentication to be valid for. Must be a parent domain of the URL above. If you're running applications as app1.domain.tld, app2.domain.tld, set this to 'domain.tld'.",
             )}
@@ -184,59 +205,49 @@ function renderSettings(provider: Partial<ProxyProvider>, mode: ProxyMode) {
         });
 }
 
-export function renderForm(
-    provider: Partial<ProxyProvider> = {},
-    errors: ValidationError = {},
-    args: ProxyModeExtraArgs,
-) {
+export interface ProxyProviderFormProps {
+    provider?: Partial<ProxyProvider>;
+    errors?: ValidationError;
+    args: ProxyModeExtraArgs;
+}
+
+export function renderForm({ provider = {}, errors = {}, args }: ProxyProviderFormProps) {
     const { mode, onSetMode, showHttpBasic, onSetShowHttpBasic } = args;
 
     return html`
         <ak-text-input
             name="name"
-            value=${ifDefined(provider?.name)}
-            label=${msg("Name")}
-            .errorMessages=${errors?.name ?? []}
+            value=${ifDefined(provider.name)}
+            label=${msg("Provider Name")}
+            placeholder=${msg("Type a provider name...")}
+            spellcheck="false"
+            .errorMessages=${errors.name}
             required
         ></ak-text-input>
 
-        <ak-form-element-horizontal
-            label=${msg("Authorization flow")}
-            required
-            name="authorizationFlow"
-        >
-            <ak-flow-search
-                flowType=${FlowsInstancesListDesignationEnum.Authorization}
-                .currentFlow=${provider?.authorizationFlow}
-                required
-            ></ak-flow-search>
-            <p class="pf-c-form__helper-text">
-                ${msg("Flow used when authorizing this provider.")}
-            </p>
-        </ak-form-element-horizontal>
+        ${AKAuthorizationFlowField({ value: provider.authorizationFlow })}
 
         <div class="pf-c-card pf-m-selectable pf-m-selected">
-            <div class="pf-c-card__body">${renderModeSelector(mode, onSetMode)}</div>
+            <div class="pf-c-card__body pf-u-text-align-center">
+                ${renderModeSelector(mode, onSetMode)}
+            </div>
             <div class="pf-c-card__footer">${renderSettings(provider, mode)}</div>
         </div>
 
         <ak-text-input
             label=${msg("Token validity")}
             name="accessTokenValidity"
-            value="${provider?.accessTokenValidity ?? "hours=24"}"
-            .errorMessages=${errors?.accessTokenValidity ?? []}
+            value="${provider.accessTokenValidity ?? "hours=24"}"
+            .errorMessages=${errors.accessTokenValidity}
             required
             .help=${msg("Configure how long tokens are valid for.")}
             input-hint="code"
         ></ak-text-input>
 
-        <ak-form-group>
-            <span slot="header">${msg("Advanced protocol settings")}</span>
-            <div slot="body" class="pf-c-form">
+        <ak-form-group label="${msg("Advanced protocol settings")}">
+            <div class="pf-c-form">
                 <ak-form-element-horizontal label=${msg("Certificate")} name="certificate">
-                    <ak-crypto-certificate-search
-                        .certificate=${provider?.certificate}
-                    ></ak-crypto-certificate-search>
+                    ${AKCertificateSearch({ name: "certificate", value: provider.certificate, allowedKeyTypes: TLSKeyTypes })}
                 </ak-form-element-horizontal>
                 <ak-form-element-horizontal
                     label=${msg("Additional scopes")}
@@ -244,7 +255,7 @@ export function renderForm(
                 >
                     <ak-dual-select-dynamic-selected
                         .provider=${propertyMappingsProvider}
-                        .selector=${propertyMappingsSelector(provider?.propertyMappings)}
+                        .selector=${propertyMappingsSelector(provider.propertyMappings)}
                         available-label="${msg("Available Scopes")}"
                         selected-label="${msg("Selected Scopes")}"
                     ></ak-dual-select-dynamic-selected>
@@ -254,14 +265,15 @@ export function renderForm(
                 </ak-form-element-horizontal>
 
                 <ak-form-element-horizontal
-                    label="${mode === ProxyMode.ForwardDomain
-                        ? msg("Unauthenticated URLs")
-                        : msg("Unauthenticated Paths")}"
+                    label="${
+                        mode === ProxyMode.ForwardDomain
+                            ? msg("Unauthenticated URLs")
+                            : msg("Unauthenticated Paths")
+                    }"
                     name="skipPathRegex"
                 >
                     <textarea class="pf-c-form-control pf-m-monospace">
-${provider?.skipPathRegex}</textarea
-                    >
+${provider.skipPathRegex}</textarea>
                     <p class="pf-c-form__helper-text">
                         ${msg(
                             "Regular expressions for which authentication is not required. Each new line is interpreted as a new expression.",
@@ -275,13 +287,12 @@ ${provider?.skipPathRegex}</textarea
                 </ak-form-element-horizontal>
             </div>
         </ak-form-group>
-        <ak-form-group>
-            <span slot="header">${msg("Authentication settings")}</span>
-            <div slot="body" class="pf-c-form">
+        <ak-form-group label="${msg("Authentication settings")}">
+            <div class="pf-c-form">
                 <ak-switch-input
                     name="interceptHeaderAuth"
                     label=${msg("Intercept header authentication")}
-                    ?checked=${provider?.interceptHeaderAuth ?? true}
+                    ?checked=${provider.interceptHeaderAuth ?? true}
                     help=${msg(
                         "When enabled, authentik will intercept the Authorization header to authenticate the request.",
                     )}
@@ -291,7 +302,7 @@ ${provider?.skipPathRegex}</textarea
                 <ak-switch-input
                     name="basicAuthEnabled"
                     label=${msg("Send HTTP-Basic Authentication")}
-                    ?checked=${provider?.basicAuthEnabled ?? false}
+                    ?checked=${provider.basicAuthEnabled ?? false}
                     help=${msg(
                         "Send a custom HTTP-Basic Authentication header based on values from authentik.",
                     )}
@@ -306,7 +317,7 @@ ${provider?.skipPathRegex}</textarea
                 >
                     <ak-dual-select-dynamic-selected
                         .provider=${oauth2SourcesProvider}
-                        .selector=${oauth2SourcesSelector(provider?.jwtFederationSources)}
+                        .selector=${oauth2SourcesSelector(provider.jwtFederationSources)}
                         available-label=${msg("Available Sources")}
                         selected-label=${msg("Selected Sources")}
                     ></ak-dual-select-dynamic-selected>
@@ -317,12 +328,12 @@ ${provider?.skipPathRegex}</textarea
                     </p>
                 </ak-form-element-horizontal>
                 <ak-form-element-horizontal
-                    label=${msg("Federated OIDC Providers")}
+                    label=${msg("Federated OAuth2/OpenID Providers")}
                     name="jwtFederationProviders"
                 >
                     <ak-dual-select-dynamic-selected
                         .provider=${oauth2ProvidersProvider}
-                        .selector=${oauth2ProviderSelector(provider?.jwtFederationProviders)}
+                        .selector=${oauth2ProviderSelector(provider.jwtFederationProviders)}
                         available-label=${msg("Available Providers")}
                         selected-label=${msg("Selected Providers")}
                     ></ak-dual-select-dynamic-selected>
@@ -335,38 +346,10 @@ ${provider?.skipPathRegex}</textarea
             </div>
         </ak-form-group>
 
-        <ak-form-group>
-            <span slot="header"> ${msg("Advanced flow settings")} </span>
-            <div slot="body" class="pf-c-form">
-                <ak-form-element-horizontal
-                    label=${msg("Authentication flow")}
-                    name="authenticationFlow"
-                >
-                    <ak-flow-search
-                        flowType=${FlowsInstancesListDesignationEnum.Authentication}
-                        .currentFlow=${provider?.authenticationFlow}
-                    ></ak-flow-search>
-                    <p class="pf-c-form__helper-text">
-                        ${msg(
-                            "Flow used when a user access this provider and is not authenticated.",
-                        )}
-                    </p>
-                </ak-form-element-horizontal>
-                <ak-form-element-horizontal
-                    label=${msg("Invalidation flow")}
-                    name="invalidationFlow"
-                    required
-                >
-                    <ak-flow-search
-                        flowType=${FlowsInstancesListDesignationEnum.Invalidation}
-                        .currentFlow=${provider?.invalidationFlow}
-                        defaultFlowSlug="default-provider-invalidation-flow"
-                        required
-                    ></ak-flow-search>
-                    <p class="pf-c-form__helper-text">
-                        ${msg("Flow used when logging out of this provider.")}
-                    </p>
-                </ak-form-element-horizontal>
+        <ak-form-group label="${msg("Advanced flow settings")}">
+            <div class="pf-c-form">
+                ${AKAuthenticationFlowField({ value: provider.authenticationFlow })}
+                ${AKInvalidationFlowField({ value: provider.invalidationFlow })}
             </div>
         </ak-form-group>
     `;

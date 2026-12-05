@@ -1,7 +1,6 @@
 """Enterprise audit middleware"""
 
 from copy import deepcopy
-from functools import partial
 from typing import Any
 
 from django.apps.registry import apps
@@ -10,8 +9,9 @@ from django.db import connection
 from django.db.models import ManyToManyRel, Model
 from django.db.models.expressions import BaseExpression, Combinable
 from django.db.models.signals import post_init
-from django.http import HttpRequest
+from django.http import HttpRequest, HttpResponse
 
+from authentik.enterprise.audit.apps import AuditIncludeExpandedDiff
 from authentik.events.middleware import AuditMiddleware, should_log_model
 from authentik.events.utils import cleanse_dict, sanitize_item
 
@@ -24,25 +24,11 @@ class EnterpriseAuditMiddleware(AuditMiddleware):
         """Check if audit logging is enabled"""
         return apps.get_app_config("authentik_enterprise").enabled()
 
-    def connect(self, request: HttpRequest):
-        super().connect(request)
-        if not self.enabled:
-            return
-        if not hasattr(request, "request_id"):
-            return
-        post_init.connect(
-            partial(self.post_init_handler, request=request),
-            dispatch_uid=request.request_id,
-            weak=False,
-        )
-
-    def disconnect(self, request: HttpRequest):
-        super().disconnect(request)
-        if not self.enabled:
-            return
-        if not hasattr(request, "request_id"):
-            return
-        post_init.disconnect(dispatch_uid=request.request_id)
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        # post_init fires for every model instance, so only connect it once enterprise is in use
+        if self.enabled:
+            self.connect(post_init, "post_init_handler")
+        return super().__call__(request)
 
     def serialize_simple(self, model: Model) -> dict:
         """Serialize a model in a very simple way. No ForeignKeys or other relationships are
@@ -65,19 +51,25 @@ class EnterpriseAuditMiddleware(AuditMiddleware):
             data[field.name] = deepcopy(field_value)
         return cleanse_dict(data)
 
-    def diff(self, before: dict, after: dict) -> dict:
+    def diff(self, before: dict, after: dict, update_fields: list[str] | None = None) -> dict:
         """Generate diff between dicts"""
         diff = {}
         for key, value in before.items():
+            if update_fields and key not in update_fields:
+                continue
             if after.get(key) != value:
                 diff[key] = {"previous_value": value, "new_value": after.get(key)}
         for key, value in after.items():
+            if update_fields and key not in update_fields:
+                continue
             if key not in before and key not in diff and before.get(key) != value:
                 diff[key] = {"previous_value": before.get(key), "new_value": value}
         return sanitize_item(diff)
 
     def post_init_handler(self, request: HttpRequest, sender, instance: Model, **_):
         """post_init django model handler"""
+        if not self.is_current_request(request):
+            return
         if not should_log_model(instance):
             return
         if hasattr(instance, "_previous_state"):
@@ -95,12 +87,15 @@ class EnterpriseAuditMiddleware(AuditMiddleware):
         instance: Model,
         created: bool,
         thread_kwargs: dict | None = None,
+        update_fields: list[str] | None = None,
         **_,
     ):
-        if not self.enabled:
-            return super().post_save_handler(request, sender, instance, created, thread_kwargs, **_)
+        if not self.is_current_request(request):
+            return None
         if not should_log_model(instance):
             return None
+        if not self.enabled:
+            return super().post_save_handler(request, sender, instance, created, thread_kwargs, **_)
         thread_kwargs = {}
         if hasattr(instance, "_previous_state") or created:
             prev_state = getattr(instance, "_previous_state", {})
@@ -108,7 +103,7 @@ class EnterpriseAuditMiddleware(AuditMiddleware):
                 prev_state = {}
             # Get current state
             new_state = self.serialize_simple(instance)
-            diff = self.diff(prev_state, new_state)
+            diff = self.diff(prev_state, new_state, update_fields)
             thread_kwargs["diff"] = diff
         return super().post_save_handler(request, sender, instance, created, thread_kwargs, **_)
 
@@ -122,6 +117,8 @@ class EnterpriseAuditMiddleware(AuditMiddleware):
         thread_kwargs: dict | None = None,
         **_,
     ):
+        if not self.is_current_request(request):
+            return
         thread_kwargs = {}
         m2m_field = None
         if not self.enabled:
@@ -138,5 +135,9 @@ class EnterpriseAuditMiddleware(AuditMiddleware):
             # If we're clearing we just set the "flag" to True
             if action_direction == "clear":
                 pk_set = True
+            elif AuditIncludeExpandedDiff.get():
+                related_model: type[Model] = m2m_field.related_model
+                instances = related_model.objects.filter(pk__in=pk_set)
+                pk_set = [self.serialize_simple(instance) for instance in instances]
             thread_kwargs["diff"] = {m2m_field.related_name: {action_direction: pk_set}}
         return super().m2m_changed_handler(request, sender, instance, action, thread_kwargs)

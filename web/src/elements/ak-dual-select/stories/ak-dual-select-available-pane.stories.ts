@@ -1,11 +1,12 @@
 import "#elements/messages/MessageContainer";
 import "../components/ak-dual-select-available-pane.js";
 import "./sb-host-provider.js";
-
 import { AkDualSelectAvailablePane } from "../components/ak-dual-select-available-pane.js";
 
+import { DualSelectPair } from "#elements/ak-dual-select/types";
+
 import { Meta, StoryObj } from "@storybook/web-components";
-import { slug } from "github-slugger";
+import { kebabCase } from "change-case";
 
 import { html, TemplateResult } from "lit";
 
@@ -38,7 +39,7 @@ const metadata: Meta<AkDualSelectAvailablePane> = {
 export default metadata;
 
 const container = (testItem: TemplateResult) =>
-    html` <div style="background: #fff; padding: 2em">
+    html` <div style="padding: 2em">
         <style>
             li {
                 display: block;
@@ -57,6 +58,7 @@ const container = (testItem: TemplateResult) =>
 const handleMoveChanged = (result: any) => {
     const target = document.querySelector("#action-button-message-pad");
     target!.innerHTML = "";
+
     result.detail.forEach((key: string) => {
         target!.append(new DOMParser().parseFromString(`<li>${key}</li>`, "text/xml").firstChild!);
     });
@@ -88,7 +90,7 @@ const goodForYou = [
     "Cauliflower",
 ];
 
-const goodForYouPairs = goodForYou.map((key) => [slug(key), key]);
+const goodForYouPairs = goodForYou.map((key): DualSelectPair => [kebabCase(key), key]);
 
 export const Default: Story = {
     render: () =>

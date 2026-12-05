@@ -33,6 +33,13 @@ from authentik.stages.prompt.signals import password_validate
 PLAN_CONTEXT_PROMPT = "prompt_data"
 
 
+class PromptChoiceSerializer(PassiveSerializer):
+    """Serializer for a single Choice field"""
+
+    value = CharField(required=True)
+    label = CharField(required=True)
+
+
 class StagePromptSerializer(PassiveSerializer):
     """Serializer for a single Prompt field"""
 
@@ -44,7 +51,7 @@ class StagePromptSerializer(PassiveSerializer):
     initial_value = CharField(allow_blank=True)
     order = IntegerField()
     sub_text = CharField(allow_blank=True)
-    choices = ListField(child=CharField(allow_blank=True), allow_empty=True, allow_null=True)
+    choices = ListField(child=PromptChoiceSerializer(), allow_empty=True, allow_null=True)
 
 
 class PromptChallenge(Challenge):
@@ -117,6 +124,9 @@ class PromptChallengeResponse(ChallengeResponse):
             type__in=[
                 FieldTypes.HIDDEN,
                 FieldTypes.STATIC,
+                FieldTypes.ALERT_INFO,
+                FieldTypes.ALERT_WARNING,
+                FieldTypes.ALERT_DANGER,
                 FieldTypes.TEXT_READ_ONLY,
                 FieldTypes.TEXT_AREA_READ_ONLY,
             ]
@@ -136,7 +146,8 @@ class PromptChallengeResponse(ChallengeResponse):
         if password_fields.exists() and password_fields.count() == 2:  # noqa: PLR2004
             self._validate_password_fields(*[field.field_key for field in password_fields])
 
-        engine = ListPolicyEngine(
+        engine = PromptValidationPolicyEngine(
+            self.stage_instance,
             self.stage_instance.validation_policies.all(),
             self.stage.get_pending_user(),
             self.request,
@@ -182,11 +193,19 @@ def password_single_validator_factory() -> Callable[[PromptChallengeResponse, st
     return password_single_clean
 
 
-class ListPolicyEngine(PolicyEngine):
+class PromptValidationPolicyEngine(PolicyEngine):
     """Slightly modified policy engine, which uses a list instead of a PolicyBindingModel"""
 
-    def __init__(self, policies: list[Policy], user: User, request: HttpRequest = None) -> None:
-        super().__init__(PolicyBindingModel(), user, request)
+    def __init__(
+        self,
+        stage: PromptStage,
+        policies: list[Policy],
+        user: User,
+        request: HttpRequest = None,
+    ) -> None:
+        # Use the stage's primary key so that the engine's metric labels (obj_pk)
+        # are stable per stage instead of a random UUID per submission
+        super().__init__(PolicyBindingModel(pbm_uuid=stage.pk), user, request)
         self.__list = policies
         self.use_cache = False
 
@@ -210,12 +229,13 @@ class PromptStageView(ChallengeStageView):
         serializers = []
         for field in fields:
             data = StagePromptSerializer(field).data
-            # Ensure all choices, placeholders and initial values are str, as
+            # Ensure all placeholders and initial values are str, as
             # otherwise further in we can fail serializer validation if we return
             # some types such as bool
+            # choices can be a dict with value and label
             choices = field.get_choices(context, self.get_pending_user(), self.request, dry_run)
             if choices:
-                data["choices"] = [str(choice) for choice in choices]
+                data["choices"] = list(self.clean_choices(choices))
             else:
                 data["choices"] = None
             data["placeholder"] = str(
@@ -226,6 +246,14 @@ class PromptStageView(ChallengeStageView):
             )
             serializers.append(data)
         return serializers
+
+    def clean_choices(self, choices):
+        for choice in choices:
+            label, value = choice, choice
+            if isinstance(choice, dict):
+                label = choice.get("label", "")
+                value = choice.get("value", "")
+            yield {"label": str(label), "value": str(value)}
 
     def get_challenge(self, *args, **kwargs) -> Challenge:
         fields: list[Prompt] = list(self.executor.current_stage.fields.all().order_by("order"))

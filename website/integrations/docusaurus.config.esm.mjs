@@ -1,157 +1,121 @@
 /**
+ * @import { UserThemeConfig, UserThemeConfigExtra } from "@goauthentik/docusaurus-config";
  * @file Docusaurus Integrations config.
- *
- * @import { Config } from "@docusaurus/types";
- * @import { UserThemeConfig } from "@goauthentik/docusaurus-config";
- * @import { BuildUrlValues } from "remark-github";
- * @import { Options as DocsPluginOptions } from "@docusaurus/plugin-content-docs";
- * @import { Options as RedirectsPluginOptions } from "@docusaurus/plugin-client-redirects";
  */
 
-import { createRequire } from "node:module";
-import { join } from "node:path";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createDocusaurusConfig } from "@goauthentik/docusaurus-config";
-import { CommonConfig, CommonDocsPluginOptions } from "@goauthentik/docusaurus-theme/config";
-import { remarkLinkRewrite } from "@goauthentik/docusaurus-theme/remark";
-
-import { GlobExcludeDefault } from "@docusaurus/utils";
-import { deepmerge } from "deepmerge-ts";
-
+import categories from "./categories.mjs";
 import { legacyRedirects } from "./legacy-redirects.mjs";
 
-const require = createRequire(import.meta.url);
+import { createDocusaurusConfig, DocusaurusURL } from "@goauthentik/docusaurus-config";
+import {
+    createAlgoliaConfig,
+    createClassicPreset,
+    createLLMSPlugin,
+    extendConfig,
+} from "@goauthentik/docusaurus-theme/config";
+import { createRedirectPlugins } from "@goauthentik/docusaurus-theme/redirects/node";
+import { remarkLinkRewrite } from "@goauthentik/docusaurus-theme/remark";
+
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
+
+const packageStaticDirectory = resolve(__dirname, "static");
+
+const redirectPlugins = await createRedirectPlugins(resolve(packageStaticDirectory, "_redirects"), {
+    redirects: Array.from(legacyRedirects, ([from, to]) => ({ from, to })),
+});
 
 //#region Configuration
 
-/**
- * Documentation site configuration for Docusaurus.
- * @satisfies {Partial<Config>}
- */
-const config = {
-    url: "https://integrations.goauthentik.io",
-    future: {
-        experimental_faster: true,
-    },
-    themes: ["@goauthentik/docusaurus-theme", "@docusaurus/theme-mermaid"],
-    themeConfig: /** @type {UserThemeConfig} */ ({
-        image: "img/social.png",
-        navbar: {
-            logo: {
-                alt: "authentik logo",
-                src: "img/icon_left_brand.svg",
-                href: "https://goauthentik.io/",
-                target: "_self",
+export default /** @type {import("@docusaurus/types").Config} */ (
+    createDocusaurusConfig(
+        extendConfig({
+            future: {
+                faster: true,
             },
-            items: [
-                {
-                    to: "https://goauthentik.io/features",
-                    label: "Features",
-                    position: "left",
-                    target: "_self",
-                },
-                {
-                    to: "https://integrations.goauthentik.io",
-                    label: "Integrations",
-                    position: "left",
-                },
-                {
-                    to: "https://docs.goauthentik.io",
-                    label: "Documentation",
-                    position: "left",
-                    target: "_self",
-                },
-                {
-                    to: "https://goauthentik.io/pricing/",
-                    label: "Pricing",
-                    position: "left",
-                    target: "_self",
-                },
-                {
-                    to: "https://goauthentik.io/blog",
-                    label: "Blog",
-                    position: "left",
-                    target: "_self",
-                },
-                {
-                    "href": "https://github.com/goauthentik/authentik",
-                    "data-icon": "github",
-                    "aria-label": "GitHub",
-                    "position": "right",
-                },
-                {
-                    "href": "https://goauthentik.io/discord",
-                    "data-icon": "discord",
-                    "aria-label": "Discord",
-                    "position": "right",
-                },
+
+            url: DocusaurusURL.Integrations,
+
+            //#region Preset
+
+            presets: [
+                createClassicPreset({
+                    docs: {
+                        path: ".",
+                        routeBasePath: "/",
+                        sidebarPath: "./sidebar.mjs",
+                        editUrl:
+                            "https://github.com/goauthentik/authentik/edit/main/website/integrations/",
+
+                        beforeDefaultRemarkPlugins: [
+                            remarkLinkRewrite([
+                                // ---
+                                ["/api", "https://api.goauthentik.io"],
+                                ["/docs", "https://docs.goauthentik.io"],
+                            ]),
+                        ],
+                    },
+                }),
             ],
-        },
-        footer: {
-            links: [],
-            copyright: `Copyright © ${new Date().getFullYear()} Authentik Security Inc. Built with Docusaurus.`,
-        },
-    }),
 
-    plugins: [
-        [
-            "@docusaurus/theme-classic",
-            {
-                customCss: [
-                    require.resolve("@goauthentik/docusaurus-config/css/index.css"),
-                    join(__dirname, "./custom.css"),
-                ],
-            },
-        ],
+            //#endregion
 
-        //#region Documentation
+            //#region Plugins
 
-        [
-            "@docusaurus/plugin-content-docs",
-            deepmerge(
-                CommonDocsPluginOptions,
-                /** @type {DocsPluginOptions} */ ({
-                    id: "docsIntegrations",
-                    exclude: [...GlobExcludeDefault],
-                    include: ["**/*.mdx", "**/*.md"],
-
-                    path: "integrations",
-                    routeBasePath: "/",
-                    sidebarPath: "./integrations/sidebar.mjs",
-                    editUrl: "https://github.com/goauthentik/authentik/edit/main/website/",
-                    showLastUpdateTime: false,
-                    //#region Docs Plugins
-
-                    beforeDefaultRemarkPlugins: [
-                        remarkLinkRewrite([
-                            // ---
-                            ["/api", "https://api.goauthentik.io"],
-                            ["/docs", "https://docs.goauthentik.io"],
-                        ]),
+            plugins: [
+                createLLMSPlugin({
+                    sections: [{ path: ".", routeBasePath: "/" }],
+                    groupBy: "category",
+                    categories,
+                    // The integrations landing pages become an "## Overview" section
+                    // (inlined prose) instead of link rows; the scaffold template is dropped.
+                    overviewPages: ["index", "applications"],
+                    ignoreFiles: ["**/template/**"],
+                    crossLinks: [
+                        {
+                            label: "Documentation",
+                            url: new URL("llms.txt", DocusaurusURL.Docs).toString(),
+                        },
                     ],
                 }),
-            ),
-        ],
-        [
-            "@docusaurus/plugin-client-redirects",
-            /** @type {RedirectsPluginOptions} */ ({
-                redirects: [
-                    {
-                        from: "/integrations",
-                        to: "/",
-                    },
-                    ...Array.from(legacyRedirects, ([from, to]) => {
-                        return {
-                            from: [from, `/integrations${from}`],
-                            to,
-                        };
-                    }),
-                ],
-            }),
-        ],
-    ],
-};
 
-export default /** @type {Config} */ (deepmerge(CommonConfig, createDocusaurusConfig(config)));
+                ...redirectPlugins,
+            ],
+            scripts: [
+                {
+                    "src": "https://analytics.a7k.io/script.js",
+                    "defer": true,
+                    "data-website-id": "7908d08a-a6a4-44e1-b3b7-e5396cc41e16",
+                },
+            ],
+
+            //#endregion
+
+            //#region Theme
+
+            themes: ["@goauthentik/docusaurus-theme", "@docusaurus/theme-mermaid"],
+            favicon: "https://goauthentik.io/img/icon.png",
+            themeConfig: /** @type {UserThemeConfig & UserThemeConfigExtra} */ ({
+                algolia: createAlgoliaConfig({
+                    externalUrlRegex: /^(?:https?:\/\/)(?!integrations\.goauthentik.io)/.source,
+                }),
+                image: "https://goauthentik.io/img/social.png",
+                navbarReplacements: {
+                    INTEGRATIONS_URL: "/",
+                },
+                navbar: {
+                    logo: {
+                        alt: "authentik logo",
+                        src: "https://goauthentik.io/img/icon_left_brand.svg",
+                        href: "https://goauthentik.io/",
+                        target: "_self",
+                    },
+                },
+            }),
+
+            //#endregion
+        }),
+    )
+);

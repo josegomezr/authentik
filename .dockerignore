@@ -1,5 +1,6 @@
 htmlcov
 *.env.yml
+node_modules
 **/node_modules
 dist/**
 build/**
@@ -8,7 +9,5 @@ build_docs/**
 **/*Dockerfile
 blueprints/local
 .git
-!gen-ts-api/node_modules
-!gen-ts-api/dist/**
-!gen-go-api/
 .venv
+target

@@ -4,33 +4,44 @@ import "#components/ak-switch-input";
 import "#components/ak-text-input";
 import "#elements/forms/FormGroup";
 import "#elements/forms/HorizontalFormElement";
-
-import { styles as AwadStyles } from "../../ApplicationWizardFormStepStyles.styles.js";
-import { type ApplicationWizardState, type OneOfProvider } from "../../types.js";
-
-import { camelToSnake } from "#common/utils";
-
 import { AKElement } from "#elements/Base";
-import { serializeForm } from "#elements/forms/Form";
+import { serializeForm } from "#elements/forms/serialization";
+
+import { ApplicationWizardStyles } from "#admin/applications/wizard/ApplicationWizardFormStepStyles.styles";
+import {
+    ApplicationTransactionValidationError,
+    type ApplicationWizardContext,
+    ApplicationWizardStateError,
+    type OneOfProvider,
+} from "#admin/applications/wizard/steps/providers/shared";
+
+import { snakeCase } from "change-case";
 
 import { CSSResult } from "lit";
 import { property, query } from "lit/decorators.js";
 
-export class ApplicationWizardProviderForm<T extends OneOfProvider> extends AKElement {
-    static styles: CSSResult[] = [...AwadStyles];
+export abstract class ApplicationWizardProviderForm<
+    P extends OneOfProvider,
+    E extends ApplicationWizardStateError = ApplicationTransactionValidationError,
+> extends AKElement {
+    static styles: CSSResult[] = [...ApplicationWizardStyles];
 
-    label = "";
+    public abstract label: string;
 
     @property({ type: Object, attribute: false })
-    wizard!: ApplicationWizardState;
+    public wizard!: ApplicationWizardContext<P, E>;
 
     @property({ type: Object, attribute: false })
-    errors: Record<string | number | symbol, string> = {};
+    public errors: E = {} as E;
 
     @query("form#providerform")
-    form!: HTMLFormElement;
+    public form!: HTMLFormElement | null;
 
     get formValues() {
+        if (!this.form) {
+            throw new TypeError("Form reference is not set");
+        }
+
         return serializeForm([
             ...this.form.querySelectorAll("ak-form-element-horizontal"),
             ...this.form.querySelectorAll("[data-ak-control]"),
@@ -38,22 +49,20 @@ export class ApplicationWizardProviderForm<T extends OneOfProvider> extends AKEl
     }
 
     get valid() {
-        this.errors = {};
-        return this.form.checkValidity();
+        this.errors = {} as E;
+
+        return !!this.form?.checkValidity();
     }
 
-    errorMessages(name: string) {
-        return name in this.errors
-            ? [this.errors[name]]
-            : (this.wizard.errors?.provider?.[name] ??
-                  this.wizard.errors?.provider?.[camelToSnake(name)] ??
-                  []);
-    }
+    errorMessages<T extends Extract<keyof E, string>>(name: T): Array<E[T]> {
+        if (name in this.errors) {
+            return [this.errors[name]];
+        }
 
-    isValid(name: keyof T) {
-        return !(
-            (this.wizard.errors?.provider?.[name as string] ?? []).length > 0 ||
-            this.errors?.[name] !== undefined
+        return (
+            this.wizard.errors?.provider?.[name] ??
+            this.wizard.errors?.provider?.[snakeCase(name) as keyof E] ??
+            []
         );
     }
 }

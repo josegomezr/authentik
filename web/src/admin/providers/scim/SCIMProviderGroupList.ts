@@ -1,10 +1,11 @@
 import "#elements/forms/DeleteBulkForm";
 import "#elements/forms/ModalForm";
-import "#elements/sync/SyncObjectForm";
+import "#components/sync/SyncObjectForm";
+import { aki } from "#common/api/client";
 
-import { DEFAULT_CONFIG } from "#common/api/config";
-
+import { toAdminInterface } from "#elements/router/core/interfaces";
 import { PaginatedResponse, Table, TableColumn } from "#elements/table/Table";
+import { SlottedTemplateResult } from "#elements/types";
 
 import {
     ProvidersApi,
@@ -22,23 +23,21 @@ export class SCIMProviderGroupList extends Table<SCIMProviderGroup> {
     @property({ type: Number })
     providerId?: number;
 
-    searchEnabled(): boolean {
-        return true;
-    }
+    protected override searchEnabled = true;
 
     expandable = true;
     checkbox = true;
     clearOnRefresh = true;
 
     renderToolbar(): TemplateResult {
-        return html`<ak-forms-modal cancelText=${msg("Close")} ?closeAfterSuccessfulSubmit=${false}>
+        return html`<ak-forms-modal cancelText=${msg("Close")} keep-open-after-submit>
                 <span slot="submit">${msg("Sync")}</span>
                 <span slot="header">${msg("Sync Group")}</span>
                 <ak-sync-object-form
                     .provider=${this.providerId}
                     model=${SyncObjectModelEnum.AuthentikCoreModelsGroup}
                     .sync=${(data: ProvidersScimSyncObjectCreateRequest) => {
-                        return new ProvidersApi(DEFAULT_CONFIG).providersScimSyncObjectCreate(data);
+                        return aki(ProvidersApi).providersScimSyncObjectCreate(data);
                     }}
                     slot="form"
                 >
@@ -50,11 +49,15 @@ export class SCIMProviderGroupList extends Table<SCIMProviderGroup> {
 
     renderToolbarSelected(): TemplateResult {
         const disabled = this.selectedElements.length < 1;
+
         return html`<ak-forms-delete-bulk
-            objectLabel=${msg("SCIM Group(s)")}
+            verbose-name=${msg("SCIM Group", { id: "scim.groups.verbose-name.label" })}
+            verbose-name-plural=${msg("SCIM Groups", {
+                id: "scim.groups.verbose-name-plural.label",
+            })}
             .objects=${this.selectedElements}
             .delete=${(item: SCIMProviderGroup) => {
-                return new ProvidersApi(DEFAULT_CONFIG).providersScimGroupsDestroy({
+                return aki(ProvidersApi).providersScimGroupsDestroy({
                     id: item.id,
                 });
             }}
@@ -66,30 +69,32 @@ export class SCIMProviderGroupList extends Table<SCIMProviderGroup> {
     }
 
     async apiEndpoint(): Promise<PaginatedResponse<SCIMProviderGroup>> {
-        return new ProvidersApi(DEFAULT_CONFIG).providersScimGroupsList({
+        return aki(ProvidersApi).providersScimGroupsList({
             ...(await this.defaultEndpointConfig()),
             providerId: this.providerId,
         });
     }
 
-    columns(): TableColumn[] {
-        return [new TableColumn(msg("Name")), new TableColumn(msg("ID"))];
+    protected override rowLabel(item: SCIMProviderGroup): string {
+        return item.groupObj.name;
     }
 
-    row(item: SCIMProviderGroup): TemplateResult[] {
+    protected columns: TableColumn[] = [
+        // ---
+        [msg("Name")],
+        [msg("ID")],
+    ];
+
+    row(item: SCIMProviderGroup): SlottedTemplateResult[] {
         return [
-            html`<a href="#/identity/groups/${item.groupObj.pk}">
+            html`<a href=${toAdminInterface(`identity/groups/${item.groupObj.pk}`)}>
                 <div>${item.groupObj.name}</div>
             </a>`,
             html`${item.id}`,
         ];
     }
     renderExpanded(item: SCIMProviderGroup): TemplateResult {
-        return html`<td role="cell" colspan="4">
-            <div class="pf-c-table__expandable-row-content">
-                <pre>${JSON.stringify(item.attributes, null, 4)}</pre>
-            </div>
-        </td>`;
+        return html`<pre>${JSON.stringify(item.attributes, null, 4)}</pre>`;
     }
 }
 

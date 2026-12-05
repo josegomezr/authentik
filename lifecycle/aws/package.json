@@ -1,16 +1,25 @@
 {
     "name": "@goauthentik/lifecycle-aws",
     "version": "0.0.0",
-    "private": true,
     "license": "MIT",
+    "private": true,
     "scripts": {
         "aws-cfn": "cross-env CI=false cdk synth --version-reporting=false > template.yaml"
     },
-    "engines": {
-        "node": ">=20"
-    },
     "devDependencies": {
-        "aws-cdk": "^2.1020.2",
-        "cross-env": "^7.0.3"
-    }
+        "aws-cdk": "^2.1147.0",
+        "cross-env": "^10.1.0"
+    },
+    "engines": {
+        "node": "^24.22.1 || >=26.12.1",
+        "pnpm": ">=12.4.0"
+    },
+    "devEngines": {
+        "runtime": {
+            "name": "node",
+            "version": "^24.22.1 || >=26.12.1",
+            "onFail": "error"
+        }
+    },
+    "packageManager": "pnpm@12.9.1+sha512.06b055fff5cd20dc12781de173ced3310ce0951bf2ec620211a16045d5444d5c93a663210764ef29a653a610459ba0368f0e74f84d80c54723cf95aae7bc0d6d"
 }

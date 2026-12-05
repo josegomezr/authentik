@@ -4,6 +4,7 @@ from django.core.mail.backends.smtp import EmailBackend
 from django.db import models
 from django.template import TemplateSyntaxError
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import gettext_noop
 from django.views import View
 from rest_framework.serializers import BaseSerializer
 
@@ -13,23 +14,14 @@ from authentik.flows.exceptions import StageInvalidException
 from authentik.flows.models import ConfigurableStage, FriendlyNamedStage, Stage
 from authentik.lib.config import CONFIG
 from authentik.lib.models import SerializerModel
-from authentik.lib.utils.errors import exception_to_string
 from authentik.lib.utils.time import timedelta_string_validator
-from authentik.stages.authenticator.models import SideChannelDevice
+from authentik.stages.authenticator.models import SideChannelDevice, ThrottlingMixin
+from authentik.stages.email.models import EmailTemplates
 from authentik.stages.email.utils import TemplateEmailMessage
 
 
-class EmailTemplates(models.TextChoices):
-    """Templates used for rendering the Email"""
-
-    EMAIL_OTP = (
-        "email/email_otp.html",
-        _("Email OTP"),
-    )  # nosec
-
-
 class AuthenticatorEmailStage(ConfigurableStage, FriendlyNamedStage, Stage):
-    """Use Email-based authentication instead of authenticator-based."""
+    """Setup Email-based authentication for the user."""
 
     use_global_settings = models.BooleanField(
         default=False,
@@ -53,7 +45,7 @@ class AuthenticatorEmailStage(ConfigurableStage, FriendlyNamedStage, Stage):
         validators=[timedelta_string_validator],
         help_text=_("Time the token sent is valid (Format: hours=3,minutes=17,seconds=300)."),
     )
-    subject = models.TextField(default="authentik Sign-in code")
+    subject = models.TextField(default=gettext_noop("authentik Sign-in code"))
     template = models.TextField(default=EmailTemplates.EMAIL_OTP)
 
     @property
@@ -109,7 +101,7 @@ class AuthenticatorEmailStage(ConfigurableStage, FriendlyNamedStage, Stage):
             timeout=self.timeout,
         )
 
-    def send(self, device: "EmailDevice"):
+    def send(self, device: EmailDevice):
         # Lazy import here to avoid circular import
         from authentik.stages.email.tasks import send_mails
 
@@ -125,12 +117,12 @@ class AuthenticatorEmailStage(ConfigurableStage, FriendlyNamedStage, Stage):
         verbose_name_plural = _("Email Authenticator Setup Stages")
 
 
-class EmailDevice(SerializerModel, SideChannelDevice):
+class EmailDevice(SerializerModel, ThrottlingMixin, SideChannelDevice):
     """Email Device"""
 
     user = models.ForeignKey(get_user_model(), on_delete=models.CASCADE)
     email = models.EmailField()
-    stage = models.ForeignKey(AuthenticatorEmailStage, on_delete=models.CASCADE)
+    stage = models.ForeignKey(AuthenticatorEmailStage, on_delete=models.PROTECT)
     last_used = models.DateTimeField(auto_now=True)
 
     @property
@@ -138,6 +130,20 @@ class EmailDevice(SerializerModel, SideChannelDevice):
         from authentik.stages.authenticator_email.api import EmailDeviceSerializer
 
         return EmailDeviceSerializer
+
+    def verify_token(self, token: str) -> bool:
+        verify_allowed, _ = self.verify_is_allowed()
+        if verify_allowed:
+            verified = super().verify_token(token)
+
+            if verified:
+                self.throttle_reset()
+            else:
+                self.throttle_increment()
+        else:
+            verified = False
+
+        return verified
 
     def _compose_email(self) -> TemplateEmailMessage:
         try:
@@ -160,9 +166,8 @@ class EmailDevice(SerializerModel, SideChannelDevice):
             Event.new(
                 EventAction.CONFIGURATION_ERROR,
                 message=_("Exception occurred while rendering E-mail template"),
-                error=exception_to_string(exc),
                 template=stage.template,
-            ).from_http(self.request)
+            ).with_exception(exc).from_http(self.request)
             raise StageInvalidException from exc
 
     def __str__(self):

@@ -1,29 +1,30 @@
 import "#admin/providers/oauth2/OAuth2ProviderRedirectURI";
+import PFFormControl from "@patternfly/patternfly/components/FormControl/form-control.css";
+import PFInputGroup from "@patternfly/patternfly/components/InputGroup/input-group.css";
 
-import { AkControlElement } from "#elements/AkControlElement";
-import { type Spread } from "#elements/types";
+import { AKControlElement } from "#elements/ControlElement";
+import { LitPropertyRecord } from "#elements/types";
+import { ifPresent } from "#elements/utils/attributes";
 
-import { MatchingModeEnum, RedirectURI } from "@goauthentik/api";
-
-import { spread } from "@open-wc/lit-helpers";
+import { MatchingModeEnum, RedirectURI, RedirectURITypeEnum } from "@goauthentik/api";
 
 import { msg } from "@lit/localize";
-import { css, html } from "lit";
+import { css, html, LitElement } from "lit";
 import { customElement, property, queryAll } from "lit/decorators.js";
 import { ifDefined } from "lit/directives/if-defined.js";
 
-import PFFormControl from "@patternfly/patternfly/components/FormControl/form-control.css";
-import PFInputGroup from "@patternfly/patternfly/components/InputGroup/input-group.css";
-import PFBase from "@patternfly/patternfly/patternfly-base.css";
-
-export interface IRedirectURIInput {
+export type RedirectURIProperties = LitPropertyRecord<{
     redirectURI: RedirectURI;
-}
+}> & {
+    style?: string;
+    name: string;
+};
 
 @customElement("ak-provider-oauth2-redirect-uri")
-export class OAuth2ProviderRedirectURI extends AkControlElement<RedirectURI> {
+export class OAuth2ProviderRedirectURI extends AKControlElement<RedirectURI> {
+    static shadowRootOptions = { ...LitElement.shadowRootOptions, delegatesFocus: true };
+
     static styles = [
-        PFBase,
         PFInputGroup,
         PFFormControl,
         css`
@@ -34,21 +35,28 @@ export class OAuth2ProviderRedirectURI extends AkControlElement<RedirectURI> {
     ];
 
     @property({ type: Object, attribute: false })
-    redirectURI: RedirectURI = {
+    public redirectURI: RedirectURI = {
         matchingMode: MatchingModeEnum.Strict,
         url: "",
+        redirectUriType: RedirectURITypeEnum.Authorization,
     };
+
+    @property({ type: String, useDefault: true })
+    public name = "";
+
+    @property({ type: String, attribute: "input-id" })
+    public inputID?: string;
 
     @queryAll(".ak-form-control")
     controls?: HTMLInputElement[];
 
-    json() {
+    toJSON(): RedirectURI {
         return Object.fromEntries(
             Array.from(this.controls ?? []).map((control) => [control.name, control.value]),
         ) as unknown as RedirectURI;
     }
 
-    get isValid() {
+    get valid() {
         return true;
     }
 
@@ -76,27 +84,42 @@ export class OAuth2ProviderRedirectURI extends AkControlElement<RedirectURI> {
                     ${msg("Regex")}
                 </option>
             </select>
+            <select
+                name="redirectUriType"
+                class="pf-c-form-control ak-form-control"
+                @change=${onChange}
+            >
+                <option
+                    value="${RedirectURITypeEnum.Authorization}"
+                    ?selected=${
+                        (this.redirectURI.redirectUriType ?? RedirectURITypeEnum.Authorization) ===
+                        RedirectURITypeEnum.Authorization
+                    }
+                >
+                    ${msg("Authorization")}
+                </option>
+                <option
+                    value="${RedirectURITypeEnum.Logout}"
+                    ?selected=${this.redirectURI.redirectUriType === RedirectURITypeEnum.Logout}
+                >
+                    ${msg("Post Logout")}
+                </option>
+            </select>
             <input
                 type="text"
                 @change=${onChange}
-                value="${ifDefined(this.redirectURI.url ?? undefined)}"
+                value="${ifPresent(this.redirectURI.url)}"
                 class="pf-c-form-control ak-form-control pf-m-monospace"
                 spellcheck="false"
                 autocomplete="off"
                 required
-                id="url"
+                id=${ifDefined(this.inputID)}
                 placeholder=${msg("URL")}
                 name="url"
                 tabindex="1"
             />
         </div>`;
     }
-}
-
-export function akOAuthRedirectURIInput(properties: IRedirectURIInput) {
-    return html`<ak-provider-oauth2-redirect-uri
-        ${spread(properties as unknown as Spread)}
-    ></ak-provider-oauth2-redirect-uri>`;
 }
 
 declare global {

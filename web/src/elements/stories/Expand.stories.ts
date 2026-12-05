@@ -1,5 +1,4 @@
 import "../Expand.js";
-
 import { Expand, type IExpand } from "../Expand.js";
 
 import type { Meta, StoryObj } from "@storybook/web-components";
@@ -10,9 +9,35 @@ import { ifDefined } from "lit/directives/if-defined.js";
 const metadata: Meta<Expand> = {
     title: "Elements/<ak-expand>",
     component: "ak-expand",
+    tags: ["autodocs"],
     parameters: {
         docs: {
-            description: "Our accordion component",
+            description: {
+                component: /* md */ `
+# Expand
+
+Expand is an in-page element used to hide cluttering details that a user may wish to reveal, such as raw
+details of an alert or event.
+
+It has one unnamed slot for the content to be displayed.
+
+## Usage
+
+\`\`\`Typescript
+import "#elements/Expand";
+\`\`\`
+
+\`\`\`html
+<ak-expand><p>Your primary content goes here</p></ak-expand>
+\`\`\`
+
+To show the expanded content on initial render:
+
+\`\`\`html
+<ak-expand expanded><p>Your primary content goes here</p></ak-expand>
+\`\`\`
+`,
+            },
         },
     },
     argTypes: {
@@ -25,7 +50,7 @@ const metadata: Meta<Expand> = {
 export default metadata;
 
 const container = (content: TemplateResult) =>
-    html` <div style="background-color: #f0f0f0; padding: 1rem;">
+    html` <div>
         <style>
             ak-divider {
                 display: inline-block;
@@ -46,8 +71,8 @@ export const DefaultStory: StoryObj = {
         container(
             html` <ak-expand
                 ?expanded=${expanded}
-                textOpen=${ifDefined(textOpen)}
-                textClosed=${ifDefined(textClosed)}
+                text-open=${ifDefined(textOpen)}
+                text-closed=${ifDefined(textClosed)}
                 ><div>
                     <p>Μήτ᾽ ἔμοι μέλι μήτε μέλισσα</p>
                     <p>"Neither the bee nor the honey for me." - Sappho, 600 BC</p>
@@ -55,7 +80,11 @@ export const DefaultStory: StoryObj = {
             </ak-expand>`,
         ),
 };
+
 export const Expanded = {
     ...DefaultStory,
-    args: { ...DefaultStory, ...{ expanded: true } },
+    args: {
+        ...DefaultStory,
+        expanded: true,
+    },
 };

@@ -1,25 +1,28 @@
 import "#elements/forms/DeleteBulkForm";
+import { aki } from "#common/api/client";
 
-import { DEFAULT_CONFIG } from "#common/api/config";
-import { formatElapsedTime } from "#common/temporal";
+import { WithLocale } from "#elements/mixins/locale";
+import { PaginatedResponse, Table, TableColumn, Timestamp } from "#elements/table/Table";
+import { SlottedTemplateResult } from "#elements/types";
 
-import { PaginatedResponse, Table, TableColumn } from "#elements/table/Table";
-
-import { AuthenticatedSession, CoreApi } from "@goauthentik/api";
+import { AuthenticatedSession, AuthenticatedSessionGeoIp, CoreApi } from "@goauthentik/api";
 
 import getUnicodeFlagIcon from "country-flag-icons/unicode";
 
 import { msg } from "@lit/localize";
-import { html, TemplateResult } from "lit";
+import { html, nothing, TemplateResult } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
 @customElement("ak-user-session-list")
-export class AuthenticatedSessionList extends Table<AuthenticatedSession> {
+export class AuthenticatedSessionList extends WithLocale(Table<AuthenticatedSession>) {
+    public static override verboseName = msg("Session");
+    public static override verboseNamePlural = msg("Sessions");
+
     @property()
     targetUser!: string;
 
     async apiEndpoint(): Promise<PaginatedResponse<AuthenticatedSession>> {
-        return new CoreApi(DEFAULT_CONFIG).coreAuthenticatedSessionsList({
+        return aki(CoreApi).coreAuthenticatedSessionsList({
             ...(await this.defaultEndpointConfig()),
             userUsername: this.targetUser,
         });
@@ -29,18 +32,40 @@ export class AuthenticatedSessionList extends Table<AuthenticatedSession> {
     clearOnRefresh = true;
     order = "-expires";
 
-    columns(): TableColumn[] {
-        return [
-            new TableColumn(msg("Last IP"), "last_ip"),
-            new TableColumn(msg("Last used"), "last_used"),
-            new TableColumn(msg("Expires"), "expires"),
-        ];
+    protected override rowLabel(item: AuthenticatedSession): string | null {
+        return item.lastIp ?? null;
     }
+
+    protected formatLocation(geoIp?: AuthenticatedSessionGeoIp | null): string | null {
+        if (!geoIp) return null;
+
+        let country: string | null = geoIp.country;
+
+        if (country) {
+            try {
+                country =
+                    new Intl.DisplayNames(this.activeLanguageTag, { type: "region" }).of(country) ??
+                    country;
+            } catch {
+                // Not a region code the runtime knows about, fall back to the raw value.
+            }
+        }
+
+        const parts = [geoIp.city, country].filter(Boolean);
+
+        return parts.length ? parts.join(", ") : null;
+    }
+
+    protected columns: TableColumn[] = [
+        [msg("Last IP"), "last_ip"],
+        [msg("Last used"), "last_used"],
+        [msg("Expires"), "expires"],
+    ];
 
     renderToolbarSelected(): TemplateResult {
         const disabled = this.selectedElements.length < 1;
+
         return html`<ak-forms-delete-bulk
-            objectLabel=${msg("Session(s)")}
             .objects=${this.selectedElements}
             .metadata=${(item: AuthenticatedSession) => {
                 return [
@@ -49,12 +74,12 @@ export class AuthenticatedSessionList extends Table<AuthenticatedSession> {
                 ];
             }}
             .usedBy=${(item: AuthenticatedSession) => {
-                return new CoreApi(DEFAULT_CONFIG).coreAuthenticatedSessionsUsedByList({
+                return aki(CoreApi).coreAuthenticatedSessionsUsedByList({
                     uuid: item.uuid || "",
                 });
             }}
             .delete=${(item: AuthenticatedSession) => {
-                return new CoreApi(DEFAULT_CONFIG).coreAuthenticatedSessionsDestroy({
+                return aki(CoreApi).coreAuthenticatedSessionsDestroy({
                     uuid: item.uuid || "",
                 });
             }}
@@ -65,20 +90,26 @@ export class AuthenticatedSessionList extends Table<AuthenticatedSession> {
         </ak-forms-delete-bulk>`;
     }
 
-    row(item: AuthenticatedSession): TemplateResult[] {
+    row(item: AuthenticatedSession): SlottedTemplateResult[] {
+        const location = this.formatLocation(item.geoIp);
+
+        const device = [item.userAgent.userAgent?.family, item.userAgent.os?.family]
+            .filter(Boolean)
+            .join(", ");
+
         return [
             html`<div>
-                    ${item.geoIp?.country
-                        ? html`${getUnicodeFlagIcon(item.geoIp.country)}&nbsp;`
-                        : html``}
-                    ${item.current ? html`${msg("(Current session)")}&nbsp;` : html``}
+                    ${
+                        item.geoIp?.country
+                            ? html`${getUnicodeFlagIcon(item.geoIp.country)}&nbsp;`
+                            : nothing
+                    }
+                    ${item.current ? html`${msg("(Current session)")}&nbsp;` : nothing}
                     ${item.lastIp}
                 </div>
-                <small>${item.userAgent.userAgent?.family}, ${item.userAgent.os?.family}</small>`,
-            html`<div>${formatElapsedTime(item.lastUsed)}</div>
-                <small>${item.lastUsed?.toLocaleString()}</small>`,
-            html`<div>${formatElapsedTime(item.expires || new Date())}</div>
-                <small>${item.expires?.toLocaleString()}</small>`,
+                <small>${[location, device].filter(Boolean).join(" — ")}</small>`,
+            Timestamp(item.lastUsed),
+            Timestamp(item.expires ?? new Date()),
         ];
     }
 }

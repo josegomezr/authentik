@@ -1,20 +1,31 @@
 """OAuth2/OpenID Utils"""
 
 import re
-from base64 import b64decode
+import uuid
+from base64 import b64decode, urlsafe_b64encode
 from binascii import Error
+from hashlib import sha256
+from hmac import compare_digest
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse, urlunparse
 
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.http.response import HttpResponseRedirect
 from django.utils.cache import patch_vary_headers
+from django.utils.timezone import now
 from structlog.stdlib import get_logger
 
 from authentik.core.middleware import CTX_AUTH_VIA, KEY_USER
 from authentik.events.models import Event, EventAction
+from authentik.lib.utils.time import timedelta_from_string
 from authentik.providers.oauth2.errors import BearerTokenError
-from authentik.providers.oauth2.models import AccessToken, OAuth2Provider
+from authentik.providers.oauth2.id_token import hash_session_key
+from authentik.providers.oauth2.models import (
+    AccessToken,
+    OAuth2Provider,
+    RedirectURI,
+    RedirectURIMatchingMode,
+)
 
 LOGGER = get_logger()
 
@@ -30,9 +41,18 @@ class TokenResponse(JsonResponse):
         self["Pragma"] = "no-cache"
 
 
-def cors_allow(request: HttpRequest, response: HttpResponse, *allowed_origins: str):
+def cors_allow(
+    request: HttpRequest,
+    response: HttpResponse,
+    allowed_origins: list[RedirectURI | str],
+):
     """Add headers to permit CORS requests from allowed_origins, with or without credentials,
-    with any headers."""
+    with any headers.
+
+    Each entry may be a ``RedirectURI`` (honouring its ``matching_mode``) or a bare string
+    (treated as ``STRICT`` for backwards compatibility). Regex entries are matched against
+    the request's Origin header via ``re.fullmatch``; malformed regexes are logged and
+    skipped rather than raising."""
     origin = request.META.get("HTTP_ORIGIN")
     if not origin:
         return response
@@ -42,14 +62,33 @@ def cors_allow(request: HttpRequest, response: HttpResponse, *allowed_origins: s
     # so for options requests we allow the calling origin without checking
     allowed = request.method == "OPTIONS"
     received_origin = urlparse(origin)
-    for allowed_origin in allowed_origins:
-        url = urlparse(allowed_origin)
-        if (
-            received_origin.scheme == url.scheme
-            and received_origin.hostname == url.hostname
-            and received_origin.port == url.port
-        ):
-            allowed = True
+    for raw_entry in allowed_origins:
+        entry = (
+            RedirectURI(RedirectURIMatchingMode.STRICT, raw_entry)
+            if isinstance(raw_entry, str)
+            else raw_entry
+        )
+        if entry.matching_mode == RedirectURIMatchingMode.STRICT:
+            url = urlparse(entry.url)
+            if (
+                received_origin.scheme == url.scheme
+                and received_origin.hostname == url.hostname
+                and received_origin.port == url.port
+            ):
+                allowed = True
+                break
+        elif entry.matching_mode == RedirectURIMatchingMode.REGEX:
+            try:
+                if re.fullmatch(entry.url, origin):
+                    allowed = True
+                    break
+            except re.error as exc:
+                LOGGER.warning(
+                    "CORS: Failed to parse regular expression",
+                    exc=exc,
+                    url=entry.url,
+                )
+                continue
     if not allowed:
         LOGGER.warning(
             "CORS: Origin is not an allowed origin",
@@ -71,6 +110,15 @@ def cors_allow(request: HttpRequest, response: HttpResponse, *allowed_origins: s
         response["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
 
     return response
+
+
+def pkce_s256_challenge(verifier: str) -> str:
+    """Convert PKCE verifier to S256 challenge"""
+    return (
+        urlsafe_b64encode(sha256(verifier.encode("ascii")).digest())
+        .decode("utf-8")
+        .replace("=", "")
+    )
 
 
 def extract_access_token(request: HttpRequest) -> str | None:
@@ -107,7 +155,11 @@ def extract_client_auth(request: HttpRequest) -> tuple[str, str]:
         try:
             user_pass = b64decode(b64_user_pass).decode("utf-8").partition(":")
             client_id, _, client_secret = user_pass
-        except (ValueError, Error):
+            # RFC 6749 requires client credentials in Basic auth to be form-encoded first.
+            # We only percent-decode here so raw `+` characters keep their previous meaning.
+            client_id = unquote(client_id)
+            client_secret = unquote(client_secret)
+        except ValueError, Error:
             client_id = client_secret = ""  # nosec
     else:
         client_id = request.POST.get("client_id", "")
@@ -163,7 +215,7 @@ def protected_resource_view(scopes: list[str]):
             except BearerTokenError as error:
                 response = HttpResponse(status=error.status)
                 response["WWW-Authenticate"] = (
-                    f'error="{error.code}", error_description="{error.description}"'
+                    f'Bearer error="{error.code}", error_description="{error.description}"'
                 )
                 return response
             kwargs["token"] = token
@@ -192,7 +244,9 @@ def authenticate_provider(request: HttpRequest) -> OAuth2Provider | None:
     provider, client_id, client_secret = provider_from_request(request)
     if not provider:
         return None
-    if client_id != provider.client_id or client_secret != provider.client_secret:
+    if not compare_digest(client_id, provider.client_id) or not compare_digest(
+        client_secret, provider.client_secret
+    ):
         LOGGER.debug("(basic) Provider for basic auth does not exist")
         return None
     CTX_AUTH_VIA.set("oauth_client_secret")
@@ -211,3 +265,77 @@ class HttpResponseRedirectScheme(HttpResponseRedirect):
     ) -> None:
         self.allowed_schemes = allowed_schemes or ["http", "https", "ftp"]
         super().__init__(redirect_to, *args, **kwargs)
+
+
+def create_logout_token(
+    provider: OAuth2Provider,
+    iss: str,
+    sub: str | None = None,
+    session_key: str | None = None,
+) -> str:
+    """Create a logout token for Back-Channel Logout
+
+    As per https://openid.net/specs/openid-connect-backchannel-1_0.html
+    """
+
+    LOGGER.debug("Creating logout token", provider=provider, sub=sub)
+
+    _now = now()
+    # Create the logout token payload
+    payload = {
+        "iss": str(iss),
+        "aud": provider.client_id,
+        "iat": int(_now.timestamp()),
+        "exp": int((_now + timedelta_from_string(provider.access_token_validity)).timestamp()),
+        "jti": str(uuid.uuid4()),
+        "events": {
+            "http://schemas.openid.net/event/backchannel-logout": {},
+        },
+    }
+
+    # Add either sub or sid (or both)
+    if sub:
+        payload["sub"] = sub
+    if session_key:
+        payload["sid"] = hash_session_key(session_key)
+    # Encode the token
+    return provider.encode(payload, jwt_type="logout+jwt")
+
+
+def build_frontchannel_logout_url(
+    provider: OAuth2Provider,
+    request: HttpRequest,
+    session_key: str | None = None,
+) -> str | None:
+    """Build frontchannel logout URL with iss and sid parameters.
+
+    Returns None if provider doesn't have a logout_uri configured.
+    """
+    if not provider.logout_uri:
+        return None
+
+    parsed_url = urlparse(provider.logout_uri)
+
+    query_params = {"iss": provider.get_issuer(request)}
+    if session_key:
+        query_params["sid"] = hash_session_key(session_key)
+
+    # Preserve existing query params
+    if parsed_url.query:
+        existing_params = parse_qs(parsed_url.query, keep_blank_values=True)
+        for key, value in existing_params.items():
+            if key not in query_params:
+                query_params[key] = value[0] if len(value) == 1 else value
+
+    parsed_url = parsed_url._replace(query=urlencode(query_params))
+    return urlunparse(parsed_url)
+
+
+VSCHAR_START = 0x20
+VSCHAR_END = 0x7E
+
+
+def is_all_vschar(s: str) -> bool:
+    """Ensure a string is fully VSCHAR, defined by the OAuth2 RFC
+    https://datatracker.ietf.org/doc/html/rfc6749#appendix-A"""
+    return all(VSCHAR_START <= ord(c) <= VSCHAR_END for c in s)

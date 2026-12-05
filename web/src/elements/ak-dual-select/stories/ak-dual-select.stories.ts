@@ -1,10 +1,9 @@
 import "#elements/messages/MessageContainer";
 import "../ak-dual-select.js";
-
 import { AkDualSelect } from "../ak-dual-select.js";
 
 import { Meta, StoryObj } from "@storybook/web-components";
-import { slug } from "github-slugger";
+import { kebabCase } from "change-case";
 
 import { html, TemplateResult } from "lit";
 
@@ -27,9 +26,13 @@ const metadata: Meta<AkDualSelect> = {
             type: "string",
             description: "An array of [key] of what has already been selected",
         },
-        pages: {
-            type: "string",
-            description: "An authentik pagination object.",
+        itemCount: {
+            type: "number",
+            description: "The number of items in the total collection",
+        },
+        page: {
+            type: "number",
+            description: "The current page you're on",
         },
     },
 };
@@ -37,7 +40,7 @@ const metadata: Meta<AkDualSelect> = {
 export default metadata;
 
 const container = (testItem: TemplateResult) =>
-    html` <div style="background: #fff; padding: 2em">
+    html` <div style="padding: 2em">
         <style>
             li {
                 display: block;
@@ -56,6 +59,7 @@ const container = (testItem: TemplateResult) =>
 const handleMoveChanged = (result: any) => {
     const target = document.querySelector("#action-button-message-pad");
     target!.innerHTML = "";
+
     result.detail.value.forEach((key: string) => {
         target!.append(new DOMParser().parseFromString(`<li>${key}</li>`, "text/xml").firstChild!);
     });
@@ -87,7 +91,7 @@ const goodForYou = [
     "Cauliflower",
 ];
 
-const goodForYouPairs = goodForYou.map((key) => [slug(key), key]);
+const goodForYouPairs = goodForYou.map((key) => [kebabCase(key), key]);
 
 export const Default: Story = {
     render: () => container(html` <ak-dual-select .options=${goodForYouPairs}></ak-dual-select>`),

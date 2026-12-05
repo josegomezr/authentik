@@ -1,33 +1,18 @@
-import "#admin/rbac/ObjectPermissionsPage";
+/**
+ * @file Display details for a federated Kerberos Identity Source: Overview, Changelog, Permissions
+ */
+
+import "#admin/rbac/ak-rbac-object-permission-page";
 import "#admin/sources/kerberos/KerberosSourceConnectivity";
 import "#admin/sources/kerberos/KerberosSourceForm";
-import "#components/events/ObjectChangelog";
-import "#elements/CodeMirror";
+import "#admin/events/ObjectChangelog";
+import "#elements/CodeEditor";
 import "#elements/Tabs";
 import "#elements/ak-mdx/index";
 import "#elements/buttons/ActionButton/index";
 import "#elements/buttons/SpinnerButton/index";
 import "#elements/forms/ModalForm";
-import "#elements/sync/SyncStatusCard";
-
-import { DEFAULT_CONFIG } from "#common/api/config";
-import { EVENT_REFRESH } from "#common/constants";
-
-import { AKElement } from "#elements/Base";
-
-import {
-    KerberosSource,
-    RbacPermissionsAssignedByUsersListModelEnum,
-    SourcesApi,
-    SyncStatus,
-} from "@goauthentik/api";
-
-import MDSourceKerberosBrowser from "~docs/users-sources/sources/protocols/kerberos/browser.md";
-
-import { msg } from "@lit/localize";
-import { CSSResult, html, TemplateResult } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
-
+import "#components/sync/SyncStatusCard";
 import PFBanner from "@patternfly/patternfly/components/Banner/banner.css";
 import PFButton from "@patternfly/patternfly/components/Button/button.css";
 import PFCard from "@patternfly/patternfly/components/Card/card.css";
@@ -36,15 +21,32 @@ import PFDescriptionList from "@patternfly/patternfly/components/DescriptionList
 import PFList from "@patternfly/patternfly/components/List/list.css";
 import PFPage from "@patternfly/patternfly/components/Page/page.css";
 import PFGrid from "@patternfly/patternfly/layouts/Grid/grid.css";
-import PFBase from "@patternfly/patternfly/patternfly-base.css";
+
+import { aki } from "#common/api/client";
+import { EVENT_REFRESH } from "#common/constants";
+
+import { AKElement } from "#elements/Base";
+import { SlottedTemplateResult } from "#elements/types";
+
+import { scheduleCard } from "#components/tasks/scheduleCard";
+
+import { KerberosSource, ModelEnum, SourcesApi } from "@goauthentik/api";
+
+import MDSourceKerberosBrowser from "~docs/users-sources/sources/protocols/kerberos/browser.mdx";
+
+import { msg } from "@lit/localize";
+import { CSSResult, html, nothing } from "lit";
+import { customElement, property } from "lit/decorators.js";
+
+const SOURCE_MODEL = ModelEnum.AuthentikSourcesKerberosKerberossource;
 
 @customElement("ak-source-kerberos-view")
 export class KerberosSourceViewPage extends AKElement {
     @property({ type: String })
     set sourceSlug(slug: string) {
-        new SourcesApi(DEFAULT_CONFIG)
+        aki(SourcesApi)
             .sourcesKerberosRetrieve({
-                slug: slug,
+                slug,
             })
             .then((source) => {
                 this.source = source;
@@ -54,11 +56,7 @@ export class KerberosSourceViewPage extends AKElement {
     @property({ attribute: false })
     source!: KerberosSource;
 
-    @state()
-    syncState?: SyncStatus;
-
     static styles: CSSResult[] = [
-        PFBase,
         PFPage,
         PFButton,
         PFGrid,
@@ -71,152 +69,141 @@ export class KerberosSourceViewPage extends AKElement {
 
     constructor() {
         super();
+
         this.addEventListener(EVENT_REFRESH, () => {
             if (!this.source?.slug) return;
             this.sourceSlug = this.source?.slug;
         });
     }
 
-    load(): void {
-        new SourcesApi(DEFAULT_CONFIG)
-            .sourcesKerberosSyncStatusRetrieve({
-                slug: this.source.slug,
-            })
-            .then((state) => {
-                this.syncState = state;
-            });
-    }
-
-    renderSyncCards(): TemplateResult {
-        if (!this.source.syncUsers) {
-            return html``;
-        }
-        return html`
-            <div class="pf-c-card pf-l-grid__item pf-m-2-col">
-                <div class="pf-c-card__title">
-                    <p>${msg("Connectivity")}</p>
-                </div>
-                <div class="pf-c-card__body">
-                    <ak-source-kerberos-connectivity
-                        .connectivity=${this.source.connectivity}
-                    ></ak-source-kerberos-connectivity>
-                </div>
-            </div>
-            <div class="pf-l-grid__item pf-m-10-col">
-                <ak-sync-status-card
-                    .fetch=${() => {
-                        return new SourcesApi(DEFAULT_CONFIG).sourcesKerberosSyncStatusRetrieve({
-                            slug: this.source?.slug,
-                        });
-                    }}
-                    .triggerSync=${() => {
-                        return new SourcesApi(DEFAULT_CONFIG).sourcesKerberosPartialUpdate({
-                            slug: this.source?.slug || "",
-                            patchedKerberosSourceRequest: {},
-                        });
-                    }}
-                ></ak-sync-status-card>
-            </div>
-        `;
-    }
-
-    render(): TemplateResult {
+    render(): SlottedTemplateResult {
         if (!this.source) {
-            return html``;
+            return nothing;
         }
-        return html`<ak-tabs>
-            <section
-                slot="page-overview"
-                data-tab-title="${msg("Overview")}"
-                class="pf-c-page__main-section pf-m-no-padding-mobile"
-                @activate=${() => {
-                    this.load();
-                }}
-            >
-                <div slot="header" class="pf-c-banner pf-m-info">
-                    ${msg("Kerberos Source is in preview.")}
-                    <a href="mailto:hello+feature/kerberos-source@goauthentik.io"
-                        >${msg("Send us feedback!")}</a
-                    >
-                </div>
-                <div class="pf-l-grid pf-m-gutter">
-                    <div class="pf-c-card pf-l-grid__item pf-m-12-col">
-                        <div class="pf-c-card__body">
-                            <dl class="pf-c-description-list pf-m-2-col-on-lg">
-                                <div class="pf-c-description-list__group">
-                                    <dt class="pf-c-description-list__term">
-                                        <span class="pf-c-description-list__text"
-                                            >${msg("Name")}</span
-                                        >
-                                    </dt>
-                                    <dd class="pf-c-description-list__description">
-                                        <div class="pf-c-description-list__text">
-                                            ${this.source.name}
-                                        </div>
-                                    </dd>
-                                </div>
-                                <div class="pf-c-description-list__group">
-                                    <dt class="pf-c-description-list__term">
-                                        <span class="pf-c-description-list__text"
-                                            >${msg("Realm")}</span
-                                        >
-                                    </dt>
-                                    <dd class="pf-c-description-list__description">
-                                        <div class="pf-c-description-list__text">
-                                            ${this.source.realm}
-                                        </div>
-                                    </dd>
-                                </div>
-                            </dl>
+
+        return html`<main>
+            <ak-tabs routed>
+                <div
+                    role="tabpanel"
+                    tabindex="0"
+                    slot="page-overview"
+                    id="page-overview"
+                    aria-label="${msg("Overview")}"
+                    class="pf-c-page__main-section pf-m-no-padding-mobile"
+                >
+                    <div slot="header" class="pf-c-banner pf-m-info">
+                        ${msg("Kerberos Source is in preview.")}
+                        <a href="mailto:hello+feature/kerberos-source@goauthentik.io"
+                            >${msg("Send us feedback!")}</a
+                        >
+                    </div>
+                    <div class="pf-l-grid pf-m-gutter">
+                        <div
+                            class="pf-c-card pf-l-grid__item pf-m-12-col pf-m-6-col-on-xl pf-m-6-col-on-2xl"
+                        >
+                            <div class="pf-c-card__body">
+                                <dl class="pf-c-description-list pf-m-2-col-on-lg">
+                                    <div class="pf-c-description-list__group">
+                                        <dt class="pf-c-description-list__term">
+                                            <span class="pf-c-description-list__text"
+                                                >${msg("Name")}</span
+                                            >
+                                        </dt>
+                                        <dd class="pf-c-description-list__description">
+                                            <div class="pf-c-description-list__text">
+                                                ${this.source.name}
+                                            </div>
+                                        </dd>
+                                    </div>
+                                    <div class="pf-c-description-list__group">
+                                        <dt class="pf-c-description-list__term">
+                                            <span class="pf-c-description-list__text"
+                                                >${msg("Realm")}</span
+                                            >
+                                        </dt>
+                                        <dd class="pf-c-description-list__description">
+                                            <div class="pf-c-description-list__text">
+                                                ${this.source.realm}
+                                            </div>
+                                        </dd>
+                                    </div>
+                                </dl>
+                            </div>
+                            <div class="pf-c-card__footer">
+                                <ak-forms-modal>
+                                    <span slot="submit">${msg("Save Changes")}</span>
+                                    <span slot="header">${msg("Update Kerberos Source")}</span>
+                                    <ak-source-kerberos-form
+                                        slot="form"
+                                        .instancePk=${this.source.slug}
+                                    >
+                                    </ak-source-kerberos-form>
+                                    <button slot="trigger" class="pf-c-button pf-m-primary">
+                                        ${msg("Edit")}
+                                    </button>
+                                </ak-forms-modal>
+                            </div>
                         </div>
-                        <div class="pf-c-card__footer">
-                            <ak-forms-modal>
-                                <span slot="submit"> ${msg("Update")} </span>
-                                <span slot="header"> ${msg("Update Kerberos Source")} </span>
-                                <ak-source-kerberos-form
-                                    slot="form"
-                                    .instancePk=${this.source.slug}
-                                >
-                                </ak-source-kerberos-form>
-                                <button slot="trigger" class="pf-c-button pf-m-primary">
-                                    ${msg("Edit")}
-                                </button>
-                            </ak-forms-modal>
+                        <div
+                            class="pf-c-card pf-l-grid__item pf-m-12-col pf-m-6-col-on-xl pf-m-6-col-on-2xl"
+                        >
+                            <ak-sync-status-card
+                                .fetch=${() => {
+                                    return aki(SourcesApi).sourcesKerberosSyncStatusRetrieve({
+                                        slug: this.source?.slug,
+                                    });
+                                }}
+                            ></ak-sync-status-card>
+                        </div>
+                        <div class="pf-c-card pf-l-grid__item pf-m-12-col">
+                            <div class="pf-c-card__title">
+                                <p>${msg("Connectivity")}</p>
+                            </div>
+                            <div class="pf-c-card__body">
+                                <ak-source-kerberos-connectivity
+                                    .connectivity=${this.source.connectivity}
+                                ></ak-source-kerberos-connectivity>
+                            </div>
+                        </div>
+                        <div class="pf-l-grid__item pf-m-12-col">
+                            ${scheduleCard(SOURCE_MODEL, this.source.pk)}
+                        </div>
+                        <div class="pf-c-card pf-l-grid__item pf-m-12-col">
+                            <div class="pf-c-card__body">
+                                <ak-mdx .url=${MDSourceKerberosBrowser}></ak-mdx>
+                            </div>
                         </div>
                     </div>
-                    ${this.renderSyncCards()}
-                    <div class="pf-c-card pf-l-grid__item pf-m-12-col">
-                        <div class="pf-c-card__body">
-                            <ak-mdx .url=${MDSourceKerberosBrowser}></ak-mdx>
-                        </div>
-                    </div>
                 </div>
-            </section>
-            <section
-                slot="page-changelog"
-                data-tab-title="${msg("Changelog")}"
-                class="pf-c-page__main-section pf-m-no-padding-mobile"
-            >
-                <div class="pf-l-grid pf-m-gutter">
-                    <div class="pf-c-card pf-l-grid__item pf-m-12-col">
-                        <div class="pf-c-card__body">
+                <div
+                    role="tabpanel"
+                    tabindex="0"
+                    slot="page-changelog"
+                    id="page-changelog"
+                    aria-label="${msg("Changelog")}"
+                    class="pf-c-page__main-section pf-m-no-padding-mobile"
+                >
+                    <div class="pf-l-grid pf-m-gutter">
+                        <div class="pf-c-card pf-l-grid__item pf-m-12-col">
                             <ak-object-changelog
                                 targetModelPk=${this.source.pk || ""}
-                                targetModelApp="authentik_sources_kerberos"
-                                targetModelName="kerberossource"
+                                targetModelName=${ModelEnum.AuthentikSourcesKerberosKerberossource}
                             >
                             </ak-object-changelog>
                         </div>
                     </div>
                 </div>
-            </section>
-            <ak-rbac-object-permission-page
-                slot="page-permissions"
-                data-tab-title="${msg("Permissions")}"
-                model=${RbacPermissionsAssignedByUsersListModelEnum.AuthentikSourcesKerberosKerberossource}
-                objectPk=${this.source.pk}
-            ></ak-rbac-object-permission-page>
-        </ak-tabs>`;
+                <ak-rbac-object-permission-page
+                    role="tabpanel"
+                    tabindex="0"
+                    slot="page-permissions"
+                    id="page-permissions"
+                    aria-label="${msg("Permissions")}"
+                    model=${ModelEnum.AuthentikSourcesKerberosKerberossource}
+                    objectPk=${this.source.pk}
+                ></ak-rbac-object-permission-page>
+            </ak-tabs>
+        </main>`;
     }
 }
 

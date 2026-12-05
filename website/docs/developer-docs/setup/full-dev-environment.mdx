@@ -9,150 +9,324 @@ tags:
     - docker
 ---
 
-import ExecutionEnvironment from "@docusaurus/ExecutionEnvironment";
 import TabItem from "@theme/TabItem";
 import Tabs from "@theme/Tabs";
+import InstallScriptsAdmonition from "./_install-scripts-admonition.mdx";
 
-## Requirements
+## Prerequisites
 
-- [Python](https://www.python.org/) (3.13 or later)
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), (Latest stable release)
-- [Go](https://go.dev/) (1.24 or later)
-- [Node.js](https://nodejs.org/en) (24 or later)
+Before you begin, ensure you have the following tools installed. You can run the [provided script](#3-installing-platform-specific-dependencies) below in **Installing platform-specific dependencies** to install these required tools.
+
+- [Python](https://www.python.org/) (3.14)
+- [uv](https://docs.astral.sh/uv/getting-started/installation/) (Latest stable release)
+- [Rust](https://rust-lang.org/learn/get-started/) (We provide a `rust-toolchain.toml` file for the correct version, and we use the nightly toolchain to run formatting with rustfmt.)
+- [Go](https://go.dev/) (1.26 or later)
+- [Node.js](https://nodejs.org/en) (24 or later), installed with [nvm](https://github.com/nvm-sh/nvm)
+- [pnpm](https://pnpm.io/installation) (12.4 or later), the package manager used across every JavaScript workspace in the repository
 - [PostgreSQL](https://www.postgresql.org/) (16 or later)
-- [Redis](https://redis.io/) (7 or later)
 - [Docker](https://www.docker.com/) (Latest Community Edition or Docker Desktop)
 - [Docker Compose](https://docs.docker.com/compose/) (Compose v2)
+- [Make](https://www.gnu.org/software/make/) (3 or later)
+- [CMake](https://cmake.org/) (Latest stable release)
 
-## Services Setup
+### Understanding the architecture
 
-For PostgreSQL and Redis, you can use the `docker-compose.yml` file in `/scripts`.To use these pre-configured database instances, navigate to the `/scripts` directory in your local copy of the authentik git repo, and run `docker compose up -d`.
-You can also use a native install, if you prefer.
+authentik is primarily a Django application running under gunicorn, proxied by a Go application that serves static files. Most functions and classes have type hints and docstrings. For better code navigation, we recommend installing a Python type-checking extension in your IDE.
 
-:::info
-If you use locally installed databases, the PostgreSQL credentials given to authentik should have permissions for `CREATE DATABASE` and `DROP DATABASE`, because authentik creates a temporary database for tests.
-:::
+## 1. Prepare your local working repository
 
-## Backend Setup
+Verify that you have a local working repository of authentik and that it is initialized and up-to-date with the [authentik repository](https://github.com/goauthentik/authentik).
 
-:::info
-Depending on your platform, some native dependencies might be required.
+Unless otherwise specified, all commands described below should be run from the project root of your local authentik repository.
 
-<Tabs
-defaultValue={ (ExecutionEnvironment.canUseDOM) ? (() => {
-const ua = window.navigator.userAgent.toLowerCase();
-return ["linux", "windows", "mac"].find((p) => ua.includes(p)) || "mac";
-})() : "mac" }
+## 2. Set up required services
 
-values={[
-{label: "macOS", value: "mac"},
-{label: "Linux", value: "linux"},
-{label: "Windows", value: "windows"},
-]}>
+authentik depends on several external services:
 
-  <TabItem value="mac">
-    To install the native dependencies on macOS, run:
+- [PostgreSQL](https://www.postgresql.org/) for database storage
+- [Zenko CloudServer (S3)](https://www.zenko.io/cloudserver/) for object storage
 
-    ```sh
-    $ brew install libxmlsec1 libpq krb5 pkg-config  # Required development libraries,
-    $ brew install uv postgresql redis node@24 golangci-lint   # Required CLI tools
-    ```
+The easiest way to set up these services is using the provided Docker Compose configuration:
 
-</TabItem>
-
-<TabItem value="linux">
-To install native dependencies on Debian or Ubuntu, run:
-
-```sh
-$ pip install uv
-$ sudo apt-get install libgss-dev krb5-config libkrb5-dev postgresql-server-dev-all
-$ sudo apt-get install postresql redis
+```shell
+docker compose -f scripts/compose.yml up -d
 ```
 
-Adjust your needs as required for other distributions such as Red Hat, SUSE, or Arch.
+## 3. Installing platform-specific dependencies
 
-Install golangci-lint locally [from the site instructions](https://golangci-lint.run/welcome/install/#other-ci).
+<Tabs defaultValue="macOS">
+<TabItem value="macOS">
 
-  </TabItem>
+Install the required native dependencies on macOS using Homebrew. You can edit the following command if you already have some of these and want to skip installing them again, or run `brew install --dry-run` to preview the changes:
 
-<TabItem value="windows">
-    [We request community input on running the full dev environment on Windows]
+```shell
+brew install \
+libxmlsec1 \
+libpq \
+pkg-config \
+uv \
+postgresql \
+golangci-lint \
+krb5 \
+cmake
+```
+
 </TabItem>
+<TabItem value="Linux">
 
+For Debian/Ubuntu-based distributions (you can edit the following command if you already have some of these and want to skip installing them again):
+
+```shell
+pip install uv
+sudo apt-get install -y \
+libgss-dev \
+krb5-config \
+libkrb5-dev \
+libxml2 \
+libxslt1-dev \
+libxmlsec1 \
+xmlsec1 \
+postgresql-server-dev-all \
+postgresql \
+cmake
+```
+
+For other distributions (Red Hat, SUSE, Arch), adjust the package names as needed.
+
+Install `golangci-lint` by following the [official installation instructions](https://golangci-lint.run/welcome/install/#other-ci).
+
+</TabItem>
+<TabItem value="Windows">
+
+We're currently seeking community input on running the full development environment on Windows. If you have experience with this setup, please consider contributing to this documentation.
+
+</TabItem>
 </Tabs>
 
+:::warning
+
+[aws-lc-rs](https://github.com/aws/aws-lc-rs) currently has an [issue](https://github.com/aws/aws-lc-rs/issues/569) building its FIPS module with GCC >= 14. If you encounter this issue, you have two options:
+
+- Use an older version of GCC.
+- Install [Clang](https://clang.llvm.org) and `export AWS_LC_FIPS_SYS_CC=clang`.
+
 :::
 
-1. Create an isolated Python environment. To create the environment and install dependencies, run the following commands in the same directory as your local authentik git repository:
+### Installing Node.js and pnpm
+
+Install Node.js with [nvm](https://github.com/nvm-sh/nvm), one of the version managers recommended on the Node.js download page. It keeps the toolchain scoped to your shell rather than installed system-wide, so switching versions between projects doesn't require reinstalling:
 
 ```shell
-make install               # Installs all required dependencies for Python and Javascript, including development dependencies
+nvm install 24
+nvm use 24
 ```
 
-2. Configure authentik to use the local databases using a local config file. To generate this file, run the following command in the same directory as your local authentik git repository:
-
-```shell
-make gen-dev-config   # Generates a local config file
-```
-
-Generally speaking, authentik is a Django application, ran by gunicorn, proxied by a Go application. The Go application serves static files.
-
-Most functions and classes have type-hints and docstrings, so it is recommended to install a Python Type-checking Extension in your IDE to navigate around the code.
-
-## Frontend Setup
-
-By default, no compiled bundle of the frontend is included so this step is required even if you're not developing for the UI.
-
-The UI requires the authentik API files for Typescript be built and installed:
-
-```
-$ make migrate   # On a fresh install, ensures the API schema file is available
-$ make gen       # Generates the API based on the schema file
-```
-
-If you make changes to the authentik API, you must re-run `make gen` so that the corresponding
-changes are made to the API library that is used by the UI.
-
-To build the UI once, run the following command in the same directory as your local authentik git repository:
-
-```shell
-make web-build   # Builds the UI once
-```
-
-If you want to live-edit the UI, you can run the following command in the same directory as your local authentik git repository instead, which will immediately update the UI with any changes you make so you can see the results in real time without needing to rebuild:
-
-```shell
-make web-watch   # Updates the UI with any changes you make
-```
-
-To format the frontend code, run the following command in the same directory as your authentik git repository:
-
-```shell
-make web   # Formats the frontend code
-```
-
-## Running authentik
-
-Now that the backend and frontend have been setup and built, you can start authentik by running the following command in the same directory as your local authentik git repository:
-
-```shell
-make run   # Starts authentik server
-```
-
-And now, authentik should now be accessible at `http://localhost:9000`.
+Then install pnpm by following the [pnpm installation guide](https://pnpm.io/installation). Any recent pnpm works: on each run it automatically switches to the version pinned in `package.json`.
 
 :::info
-To define a password for the default admin (called **akadmin**), you can manually enter the `/if/flow/initial-setup/` path in the browser address bar to launch the initial flow. Example: http://localhost:9000/if/flow/initial-setup/.
-
-In case of issues in this process, feel free to use `make dev-reset` which drops and restores the authentik PostgreSQL instance to a "fresh install" state.
+nvm runs on macOS and Linux; on Windows, use [nvm-windows](https://github.com/coreybutler/nvm-windows), a separate project with its own command set.
 :::
 
-## Submitting Pull Requests
+## 4. Set up the backend
 
-Before submitting a pull request, run the following commands in the same directory as your local authentik git repository:
+:::info
+All `make` commands must be executed from the root directory of your local authentik Git repository.
+:::
+
+### Install dependencies
+
+Install all required JavaScript and Python dependencies and create an isolated Python environment:
 
 ```shell
-make lint   # Ensures your code is well-formatted
-make gen    # Generates an updated OpenAPI Docs for any changes you make
-make web    # Formats the front-end code
+make install
 ```
+
+<InstallScriptsAdmonition />
+
+### Generate development configuration
+
+Create a local configuration file that uses the local databases for development:
+
+```shell
+make gen-dev-config
+```
+
+### Initialize the database
+
+Run all migrations with the following command:
+
+```shell
+make migrate
+```
+
+:::info
+If you ever want to start over, use `make dev-reset`, which drops and restores the authentik PostgreSQL database to the state it was in after you ran `make migrate`.
+:::
+
+## 5. Running authentik
+
+Now that the backend has been set up and built, you can start authentik. Run the following command from the root of your installation directory:
+
+```shell
+make run
+```
+
+:::info
+The very first time authentik runs, it might need some time to clear the initial task queue. Adjust [`AUTHENTIK_WORKER__THREADS`](../../../install-config/configuration/#authentik_worker__threads) as required.
+:::
+
+### Hot-reloading
+
+When `AUTHENTIK_DEBUG` is set to `true` (the default for the development environment), the authentik server automatically reloads whenever changes are made to the code.
+
+Install [watchexec](https://github.com/watchexec/watchexec), and run:
+
+```shell
+make run-watch
+```
+
+## 6. Build the frontend
+
+Even if you're not planning to develop the UI, you need to build the frontend because no compiled bundle is included by default. Run the following command to build the authentik UI:
+
+```shell
+make web-build
+```
+
+For real-time feedback you can view the UI as you make changes. Run this command and then in your browser go to http://localhost:9000/.
+
+```shell
+make web-watch
+```
+
+## 7. Initial setup
+
+After the frontend build completes, set a password for the default admin user (**akadmin**):
+
+1. Navigate to http://localhost:9000 in your browser.
+2. Follow the prompts to set up your admin account.
+
+From now on, you can access authentik at http://localhost:9000 using the credentials that you set during initial setup.
+
+## Troubleshooting
+
+### Recovery key
+
+If you can no longer log in or the authentication flow repeats (perhaps due to an incorrectly configured stage or a failed flow import), you can create a recovery key by running this command in your terminal:
+
+`uv run ak create_recovery_key 10 akadmin`
+
+Copy the generated recovery key and paste it into the URL, after the domain. For example:
+
+`http://localhost:9000/recovery/use-token/ChFk2nJKJKJKY9OdIc8yv6RCgpGYp5rdndBhR6qHoHoJoWDdlvLuvU/`
+
+:::info
+
+The recovery token is valid for a short time, but anyone can use it to log in as the admin user. Using the recovery token will also disable custom CSS in case you've accidentally locked yourself out of the admin interface with a broken theme.
+
+:::
+
+## End-to-end (E2E) setup
+
+authentik ships two end-to-end test suites:
+
+- The Django/Selenium suite under `tests/e2e/` — driven by Django's test runner. It is exercised in CI by the `test-e2e` job in `ci-main.yml`.
+- The browser-side Playwright suite under `web/test/browser/` — driven by `web/playwright.config.js`. It is exercised in CI by the `e2e (playwright)` job in `ci-web.yml` and runs against a live authentik server.
+
+### Django/Selenium suite
+
+Start the E2E test services with the following command:
+
+```shell
+docker compose -f tests/e2e/compose.yml up -d
+```
+
+You can then view the Selenium Chrome browser via http://localhost:7900/ using the password: `secret`.
+
+Alternatively, you can connect directly via VNC on port `5900` using the password: `secret`.
+
+:::info
+When using Docker Desktop, host networking needs to be enabled via **Docker Settings** > **Resources** > **Network** > **Enable host networking**.
+:::
+
+### Playwright suite
+
+The Playwright suite assumes that:
+
+- An authentik stack is reachable at `http://localhost:9000` (override with `AK_TEST_RUNNER_PAGE_URL`).
+- The `akadmin` user can log in as `test-admin@goauthentik.io` with the password `test-runner`.
+
+Both are satisfied by the development environment described above, as long as the bootstrap credentials match what the tests expect. Set them before authentik first starts — the bootstrap blueprint only applies them while `akadmin` still has no usable password:
+
+```shell
+export AUTHENTIK_BOOTSTRAP_EMAIL=test-admin@goauthentik.io
+export AUTHENTIK_BOOTSTRAP_PASSWORD=test-runner
+
+make run
+```
+
+If your instance already has an `akadmin` password, either reset it to `test-runner` through the UI or point the suite at a different account via `SessionFixture`'s defaults.
+
+Install Playwright's browsers (one-time) and run the suite — these are the same scripts CI runs:
+
+```shell
+pnpm --dir web exec playwright install --with-deps chromium
+pnpm --dir web run test:e2e
+```
+
+After a failing run, open the HTML report to inspect traces, screenshots, and (in CI) videos:
+
+```shell
+pnpm --dir web exec playwright show-report
+```
+
+In CI, the same artifacts are uploaded under the `playwright-report` and `playwright-traces` artifact names on the workflow run.
+
+## Contributing code
+
+### Before submitting a pull request
+
+Ensure your code meets our quality standards by running:
+
+1. **Code linting**:
+
+    ```shell
+    make lint-fix
+    make lint
+    ```
+
+2. **Generate updated API documentation**:
+
+    ```shell
+    make gen
+    ```
+
+3. **Format frontend code**:
+
+    ```shell
+    make web
+    ```
+
+4. **Run tests**:
+
+    ```shell
+    make test
+    ```
+
+You can run all these checks at once with:
+
+```shell
+make all
+```
+
+### Submit your changes
+
+After your code passes all checks, submit a pull request on [GitHub](https://github.com/goauthentik/authentik/pulls). Be sure to:
+
+- Provide a clear description of your changes
+- Reference any related issues
+- Update any related documentation
+- Follow our code and documentation [style guidelines](../../contributing/#style-guides)
+- Include tests for your changes where appropriate
+
+Thank you for contributing to authentik!

@@ -1,35 +1,17 @@
-"""admin signals"""
-
+from django.db.models.signals import post_save
 from django.dispatch import receiver
-from packaging.version import parse
-from prometheus_client import Gauge
 
-from authentik import get_full_version
-from authentik.root.celery import CELERY_APP
-from authentik.root.monitoring import monitoring_set
-
-GAUGE_WORKERS = Gauge(
-    "authentik_admin_workers",
-    "Currently connected workers, their versions and if they are the same version as authentik",
-    ["version", "version_matched"],
-)
+from authentik.admin.models import SystemSettings
+from authentik.admin.tasks import _set_prom_info
+from authentik.admin.utils import get_system_settings
+from authentik.root.signals import post_startup
 
 
-_version = parse(get_full_version())
+@receiver(post_startup)
+def post_startup_admin_metrics(sender, **_):
+    _set_prom_info()
 
 
-@receiver(monitoring_set)
-def monitoring_set_workers(sender, **kwargs):
-    """Set worker gauge"""
-    raw: list[dict[str, dict]] = CELERY_APP.control.ping(timeout=0.5)
-    worker_version_count = {}
-    for worker in raw:
-        key = list(worker.keys())[0]
-        version = worker[key].get("version")
-        version_matching = False
-        if version:
-            version_matching = parse(version) == _version
-        worker_version_count.setdefault(version, {"count": 0, "matching": version_matching})
-        worker_version_count[version]["count"] += 1
-    for version, stats in worker_version_count.items():
-        GAUGE_WORKERS.labels(version, stats["matching"]).set(stats["count"])
+@receiver(post_save, sender=SystemSettings)
+def system_settings_saved(**_):
+    get_system_settings.cache_clear()

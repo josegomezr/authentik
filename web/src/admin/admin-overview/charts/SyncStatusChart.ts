@@ -1,6 +1,5 @@
 import "#elements/forms/ConfirmationForm";
-
-import { DEFAULT_CONFIG } from "#common/api/config";
+import { aki } from "#common/api/client";
 
 import { AKChart } from "#elements/charts/Chart";
 import { actionToColor } from "#elements/charts/EventChart";
@@ -11,7 +10,7 @@ import {
     ProvidersApi,
     SourcesApi,
     SyncStatus,
-    SystemTaskStatusEnum,
+    TaskAggregatedStatusEnum,
 } from "@goauthentik/api";
 
 import { ChartData, ChartOptions } from "chart.js";
@@ -27,8 +26,23 @@ export interface SummarizedSyncStatus {
     label: string;
 }
 
+const emptyResponse = {
+    pagination: {
+        next: 0,
+        previous: 0,
+        count: 0,
+        current: 1,
+        totalPages: 1,
+        startIndex: 1,
+        endIndex: 0,
+    },
+    results: [],
+};
+
 @customElement("ak-admin-status-chart-sync")
 export class SyncStatusChart extends AKChart<SummarizedSyncStatus[]> {
+    public override ariaLabel = msg("Synchronization status chart");
+
     getChartType(): string {
         return "doughnut";
     }
@@ -49,40 +63,54 @@ export class SyncStatusChart extends AKChart<SummarizedSyncStatus[]> {
         fetchSyncStatus: (element: T) => Promise<SyncStatus>,
         label: string,
     ): Promise<SummarizedSyncStatus> {
-        const objects = await listObjects();
+        const objects = await listObjects().catch(() => {
+            return emptyResponse;
+        });
+
         const metrics: { [key: string]: number } = {
             healthy: 0,
             failed: 0,
             unsynced: 0,
         };
+
         await Promise.all(
             objects.results.map(async (element) => {
                 // Each source should have 3 successful tasks, so the worst task overwrites
                 let objectKey = "healthy";
+
                 try {
                     const status = await fetchSyncStatus(element);
-                    status.tasks.forEach((task) => {
-                        if (task.status !== SystemTaskStatusEnum.Successful) {
-                            objectKey = "failed";
-                        }
-                        const now = new Date().getTime();
-                        const maxDelta = 3600000; // 1 hour
-                        if (!status || now - task.finishTimestamp.getTime() > maxDelta) {
-                            objectKey = "unsynced";
-                        }
-                    });
+
+                    const now = new Date().getTime();
+                    // 12 hours in milliseconds.
+                    const maxDelta = 12 * 60 * 60 * 1000;
+
+                    if (
+                        status.lastSyncStatus === TaskAggregatedStatusEnum.Error ||
+                        status.lastSyncStatus === TaskAggregatedStatusEnum.Rejected ||
+                        status.lastSyncStatus === TaskAggregatedStatusEnum.Warning
+                    ) {
+                        objectKey = "failed";
+                    } else if (
+                        !status.lastSuccessfulSync ||
+                        now - status.lastSuccessfulSync.getTime() > maxDelta
+                    ) {
+                        objectKey = "unsynced";
+                    }
                 } catch {
                     objectKey = "unsynced";
                 }
+
                 metrics[objectKey] += 1;
             }),
         );
+
         return {
             healthy: metrics.healthy,
             failed: metrics.failed,
             unsynced: objects.pagination.count === 0 ? 1 : metrics.unsynced,
             total: objects.pagination.count,
-            label: label,
+            label,
         };
     }
 
@@ -90,10 +118,10 @@ export class SyncStatusChart extends AKChart<SummarizedSyncStatus[]> {
         const statuses = [
             await this.fetchStatus(
                 () => {
-                    return new ProvidersApi(DEFAULT_CONFIG).providersScimList();
+                    return aki(ProvidersApi).providersScimList();
                 },
                 (element) => {
-                    return new ProvidersApi(DEFAULT_CONFIG).providersScimSyncStatusRetrieve({
+                    return aki(ProvidersApi).providersScimSyncStatusRetrieve({
                         id: element.pk,
                     });
                 },
@@ -101,12 +129,10 @@ export class SyncStatusChart extends AKChart<SummarizedSyncStatus[]> {
             ),
             await this.fetchStatus(
                 () => {
-                    return new ProvidersApi(DEFAULT_CONFIG).providersGoogleWorkspaceList();
+                    return aki(ProvidersApi).providersGoogleWorkspaceList();
                 },
                 (element) => {
-                    return new ProvidersApi(
-                        DEFAULT_CONFIG,
-                    ).providersGoogleWorkspaceSyncStatusRetrieve({
+                    return aki(ProvidersApi).providersGoogleWorkspaceSyncStatusRetrieve({
                         id: element.pk,
                     });
                 },
@@ -114,12 +140,10 @@ export class SyncStatusChart extends AKChart<SummarizedSyncStatus[]> {
             ),
             await this.fetchStatus(
                 () => {
-                    return new ProvidersApi(DEFAULT_CONFIG).providersMicrosoftEntraList();
+                    return aki(ProvidersApi).providersMicrosoftEntraList();
                 },
                 (element) => {
-                    return new ProvidersApi(
-                        DEFAULT_CONFIG,
-                    ).providersMicrosoftEntraSyncStatusRetrieve({
+                    return aki(ProvidersApi).providersMicrosoftEntraSyncStatusRetrieve({
                         id: element.pk,
                     });
                 },
@@ -127,17 +151,30 @@ export class SyncStatusChart extends AKChart<SummarizedSyncStatus[]> {
             ),
             await this.fetchStatus(
                 () => {
-                    return new SourcesApi(DEFAULT_CONFIG).sourcesLdapList();
+                    return aki(SourcesApi).sourcesLdapList();
                 },
                 (element) => {
-                    return new SourcesApi(DEFAULT_CONFIG).sourcesLdapSyncStatusRetrieve({
+                    return aki(SourcesApi).sourcesLdapSyncStatusRetrieve({
                         slug: element.slug,
                     });
                 },
                 msg("LDAP Source"),
             ),
+            await this.fetchStatus(
+                () => {
+                    return aki(SourcesApi).sourcesKerberosList();
+                },
+                (element) => {
+                    return aki(SourcesApi).sourcesKerberosSyncStatusRetrieve({
+                        slug: element.slug,
+                    });
+                },
+                msg("Kerberos Source"),
+            ),
         ];
+
         this.centerText = statuses.reduce((total, el) => (total += el.total), 0).toString();
+
         return statuses;
     }
 

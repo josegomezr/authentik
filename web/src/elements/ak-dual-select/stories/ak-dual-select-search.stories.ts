@@ -1,6 +1,5 @@
 import "#elements/messages/MessageContainer";
 import "../components/ak-search-bar.js";
-
 import { AkSearchbar } from "../components/ak-search-bar.js";
 
 import { Meta, StoryObj } from "@storybook/web-components";
@@ -22,7 +21,7 @@ const metadata: Meta<AkSearchbar> = {
 export default metadata;
 
 const container = (testItem: TemplateResult) =>
-    html` <div style="background: #fff; padding: 2em">
+    html` <div style="padding: 2em">
         <style>
             li {
                 display: block;
@@ -47,6 +46,7 @@ const displayMessage = (result: any) => {
 
 const displayMessage2 = (result: string) => {
     console.debug("Huh.");
+
     const doc = new DOMParser().parseFromString(`<p><i>Behavior</i>: ${result}</p>`, "text/xml");
     const target = document.querySelector("#action-button-message-pad-2");
     target!.replaceChildren(doc.firstChild!);

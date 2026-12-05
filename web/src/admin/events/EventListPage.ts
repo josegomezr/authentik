@@ -1,46 +1,41 @@
 import "#admin/events/EventMap";
 import "#admin/events/EventVolumeChart";
+import "#admin/reports/ExportButton";
 import "#components/ak-event-info";
+import "#elements/Label";
 import "#elements/Tabs";
 import "@patternfly/elements/pf-tooltip/pf-tooltip.js";
+import PFGrid from "@patternfly/patternfly/layouts/Grid/grid.css";
 
-import { DEFAULT_CONFIG } from "#common/api/config";
+import { aki } from "#common/api/client";
 import { EventWithContext } from "#common/events";
 import { actionToLabel } from "#common/labels";
-import { formatElapsedTime } from "#common/temporal";
 
 import { WithLicenseSummary } from "#elements/mixins/license";
-import { PaginatedResponse, TableColumn } from "#elements/table/Table";
+import { toAdminInterface } from "#elements/router/core/interfaces";
+import { PaginatedResponse, TableColumn, Timestamp } from "#elements/table/Table";
 import { TablePage } from "#elements/table/TablePage";
 import { SlottedTemplateResult } from "#elements/types";
 
+import { eventUuidSearch } from "#admin/events/eventSearch";
 import { EventGeo, renderEventUser } from "#admin/events/utils";
 
-import { Event, EventsApi, LicenseSummaryStatusEnum } from "@goauthentik/api";
+import { Event, EventsApi, EventsEventsExportCreateRequest } from "@goauthentik/api";
 
 import { msg } from "@lit/localize";
-import { css, CSSResult, html, TemplateResult } from "lit";
+import { css, CSSResult, html, nothing, TemplateResult } from "lit";
 import { customElement, property } from "lit/decorators.js";
-
-import PFGrid from "@patternfly/patternfly/layouts/Grid/grid.css";
 
 @customElement("ak-event-list")
 export class EventListPage extends WithLicenseSummary(TablePage<Event>) {
     expandable = true;
     supportsQL = true;
 
-    pageTitle(): string {
-        return msg("Event Log");
-    }
-    pageDescription(): string | undefined {
-        return;
-    }
-    pageIcon(): string {
-        return "pf-icon pf-icon-catalog";
-    }
-    searchEnabled(): boolean {
-        return true;
-    }
+    public pageTitle = msg("Event Log");
+    public pageDescription = "";
+
+    public pageIcon = "pf-icon pf-icon-catalog";
+    protected override searchEnabled = true;
 
     @property()
     order = "-created";
@@ -56,22 +51,24 @@ export class EventListPage extends WithLicenseSummary(TablePage<Event>) {
     ];
 
     async apiEndpoint(): Promise<PaginatedResponse<Event>> {
-        return new EventsApi(DEFAULT_CONFIG).eventsEventsList(await this.defaultEndpointConfig());
+        return aki(EventsApi).eventsEventsList(await this.defaultEndpointConfig());
     }
 
-    columns(): TableColumn[] {
-        return [
-            new TableColumn(msg("Action"), "action"),
-            new TableColumn(msg("User"), "user"),
-            new TableColumn(msg("Creation Date"), "created"),
-            new TableColumn(msg("Client IP"), "client_ip"),
-            new TableColumn(msg("Brand"), "brand_name"),
-            new TableColumn(msg("Actions")),
-        ];
+    protected columns: TableColumn[] = [
+        [msg("Action"), "action"],
+        [msg("User"), "user"],
+        [msg("Creation Date"), "created"],
+        [msg("Client IP"), "client_ip"],
+        [msg("Brand"), "brand_name"],
+        [msg("Actions"), null, msg("Row Actions")],
+    ];
+
+    protected override rowLabel(item: Event): string | null {
+        return actionToLabel(item.action);
     }
 
     renderSectionBefore(): TemplateResult {
-        if (this.licenseSummary?.status !== LicenseSummaryStatusEnum.Unlicensed) {
+        if (this.hasEnterpriseLicense) {
             return html`<div
                 class="pf-l-grid pf-m-gutter pf-c-page__main-section pf-m-no-padding-bottom"
             >
@@ -86,14 +83,15 @@ export class EventListPage extends WithLicenseSummary(TablePage<Event>) {
                 <ak-events-map
                     class="pf-l-grid__item pf-m-12-col pf-m-8-col-on-xl pf-m-8-col-on-2xl "
                     .events=${this.data}
-                    @select-event=${(ev: CustomEvent<{ eventId: string }>) => {
-                        this.search = `event_uuid = "${ev.detail.eventId}"`;
+                    @select-events=${(ev: CustomEvent<{ eventIds: string[] }>) => {
+                        this.search = eventUuidSearch(ev.detail.eventIds);
                         this.page = 1;
                         this.fetch();
                     }}
                 ></ak-events-map>
             </div>`;
         }
+
         return html`<div class="pf-c-page__main-section pf-m-no-padding-bottom">
             <ak-events-volume-chart
                 .query=${{
@@ -106,31 +104,44 @@ export class EventListPage extends WithLicenseSummary(TablePage<Event>) {
 
     row(item: EventWithContext): SlottedTemplateResult[] {
         return [
-            html`<div>${actionToLabel(item.action)}</div>
+            html`<div>
+                    ${actionToLabel(item.action)}
+                    ${
+                        item.context.dry_run === true
+                            ? html`<ak-label color="pf-m-blue" icon="fa-vial">
+                                  ${msg("Dry-run", {
+                                      id: "policies.bindings.dry-run.label",
+                                  })}
+                              </ak-label>`
+                            : nothing
+                    }
+                </div>
                 <small>${item.app}</small>`,
             renderEventUser(item),
-            html`<div>${formatElapsedTime(item.created)}</div>
-                <small>${item.created.toLocaleString()}</small>`,
+            Timestamp(item.created),
             html`<div>${item.clientIp || msg("-")}</div>
                 <small>${EventGeo(item)}</small>`,
             html`<span>${item.brand?.name || msg("-")}</span>`,
-            html`<a href="#/events/log/${item.pk}">
+            html`<a href=${toAdminInterface(`events/log/${item.pk}`)}>
                 <pf-tooltip position="top" content=${msg("Show details")}>
-                    <i class="fas fa-share-square"></i>
+                    <i class="fas fa-share-square" aria-hidden="true"></i>
                 </pf-tooltip>
             </a>`,
         ];
     }
 
     renderExpanded(item: Event): TemplateResult {
-        return html` <td role="cell" colspan="5">
-                <div class="pf-c-table__expandable-row-content">
-                    <ak-event-info .event=${item as EventWithContext}></ak-event-info>
-                </div>
-            </td>
-            <td></td>
-            <td></td>
-            <td></td>`;
+        return html`<ak-event-info .event=${item as EventWithContext}></ak-event-info>`;
+    }
+
+    protected renderToolbar(): TemplateResult {
+        return html`${super.renderToolbar()}
+            <ak-reports-export-button
+                .createExport=${(params: EventsEventsExportCreateRequest) => {
+                    return aki(EventsApi).eventsEventsExportCreate(params);
+                }}
+                .exportParams=${() => this.defaultEndpointConfig()}
+            ></ak-reports-export-button>`;
     }
 }
 

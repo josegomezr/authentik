@@ -1,78 +1,86 @@
+/**
+ * @file Display the table of Notification Rules, as well as associated policies and pending tasks
+ */
+
 import "#admin/events/RuleForm";
-import "#admin/policies/BoundPoliciesList";
 import "#admin/rbac/ObjectPermissionModal";
 import "#components/ak-status-label";
 import "#elements/buttons/SpinnerButton/index";
 import "#elements/forms/DeleteBulkForm";
 import "#elements/forms/ModalForm";
 import "@patternfly/elements/pf-tooltip/pf-tooltip.js";
-
-import { DEFAULT_CONFIG } from "#common/api/config";
+import { aki } from "#common/api/client";
 import { severityToLabel } from "#common/labels";
 
+import { IconEditButton, ModalInvokerButton } from "#elements/dialogs";
+import { toAdminInterface } from "#elements/router/core/interfaces";
 import { PaginatedResponse, TableColumn } from "#elements/table/Table";
 import { TablePage } from "#elements/table/TablePage";
+import { SlottedTemplateResult } from "#elements/types";
 
-import {
-    EventsApi,
-    NotificationRule,
-    RbacPermissionsAssignedByUsersListModelEnum,
-} from "@goauthentik/api";
+import { taskCard } from "#components/tasks/taskCard";
+
+import { RuleForm } from "#admin/events/RuleForm";
+import { renderBoundPoliciesExpansion } from "#admin/policies/renderPolicyBindings";
+
+import { EventsApi, ModelEnum, NotificationRule } from "@goauthentik/api";
 
 import { msg } from "@lit/localize";
 import { html, TemplateResult } from "lit";
 import { customElement, property } from "lit/decorators.js";
 
+const NOTIFICATION_MODEL = ModelEnum.AuthentikEventsNotificationrule;
+
 @customElement("ak-event-rule-list")
 export class RuleListPage extends TablePage<NotificationRule> {
-    expandable = true;
-    checkbox = true;
-    clearOnRefresh = true;
+    public static override verboseName = msg("Notification rule", {
+        id: "notification-rules.verbose-name.label",
+    });
+    public static override verboseNamePlural = msg("Notification rules", {
+        id: "notification-rules.verbose-name-plural.label",
+    });
 
-    searchEnabled(): boolean {
-        return true;
-    }
-    pageTitle(): string {
-        return msg("Notification Rules");
-    }
-    pageDescription(): string {
-        return msg(
-            "Send notifications whenever a specific Event is created and matched by policies.",
-        );
-    }
-    pageIcon(): string {
-        return "pf-icon pf-icon-attention-bell";
-    }
+    public override expandable = true;
+    public override checkbox = true;
+    public override clearOnRefresh = true;
+    public override searchPlaceholder = msg(
+        "Search for a notification rule by name, severity or group...",
+    );
+
+    protected override searchEnabled = true;
+    public pageTitle = msg("Notification Rules");
+    public pageDescription = msg(
+        "Send notifications whenever a specific Event is created and matched by policies.",
+    );
+    public pageIcon = "pf-icon pf-icon-attention-bell";
 
     @property()
-    order = "name";
+    public order = "name";
 
-    async apiEndpoint(): Promise<PaginatedResponse<NotificationRule>> {
-        return new EventsApi(DEFAULT_CONFIG).eventsRulesList(await this.defaultEndpointConfig());
+    protected override async apiEndpoint(): Promise<PaginatedResponse<NotificationRule>> {
+        return aki(EventsApi).eventsRulesList(await this.defaultEndpointConfig());
     }
 
-    columns(): TableColumn[] {
-        return [
-            new TableColumn(msg("Enabled")),
-            new TableColumn(msg("Name"), "name"),
-            new TableColumn(msg("Severity"), "severity"),
-            new TableColumn(msg("Sent to group"), "group"),
-            new TableColumn(msg("Actions")),
-        ];
-    }
+    protected columns: TableColumn[] = [
+        [msg("Enabled")],
+        [msg("Name"), "name"],
+        [msg("Severity"), "severity"],
+        [msg("Sent to group"), "group"],
+        [msg("Actions"), null, msg("Row Actions")],
+    ];
 
-    renderToolbarSelected(): TemplateResult {
+    protected override renderToolbarSelected(): TemplateResult {
         const disabled = this.selectedElements.length < 1;
+
         return html`<ak-forms-delete-bulk
-            objectLabel=${msg("Notification rule(s)")}
             .objects=${this.selectedElements}
             .usedBy=${(item: NotificationRule) => {
-                return new EventsApi(DEFAULT_CONFIG).eventsRulesUsedByList({
+                return aki(EventsApi).eventsRulesUsedByList({
                     pbmUuid: item.pk,
                 });
             }}
             .delete=${(item: NotificationRule) => {
-                return new EventsApi(DEFAULT_CONFIG).eventsRulesDestroy({
+                return aki(EventsApi).eventsRulesDestroy({
                     pbmUuid: item.pk,
                 });
             }}
@@ -83,59 +91,47 @@ export class RuleListPage extends TablePage<NotificationRule> {
         </ak-forms-delete-bulk>`;
     }
 
-    row(item: NotificationRule): TemplateResult[] {
+    protected override row(item: NotificationRule): SlottedTemplateResult[] {
         const enabled = !!item.destinationGroupObj || item.destinationEventUser;
+
         return [
-            html`<ak-status-label type="warning" ?good=${enabled}></ak-status-label>`,
+            html`<ak-status-label ?good=${enabled}></ak-status-label>`,
             html`${item.name}`,
             html`${severityToLabel(item.severity)}`,
-            html`${item.destinationGroupObj
-                ? html`<a href="#/identity/groups/${item.destinationGroupObj.pk}"
-                      >${item.destinationGroupObj.name}</a
-                  >`
-                : msg("-")}`,
-            html`<ak-forms-modal>
-                    <span slot="submit"> ${msg("Update")} </span>
-                    <span slot="header"> ${msg("Update Notification Rule")} </span>
-                    <ak-event-rule-form slot="form" .instancePk=${item.pk}> </ak-event-rule-form>
-                    <button slot="trigger" class="pf-c-button pf-m-plain">
-                        <pf-tooltip position="top" content=${msg("Edit")}>
-                            <i class="fas fa-edit"></i>
-                        </pf-tooltip>
-                    </button>
-                </ak-forms-modal>
+            html`${
+                item.destinationGroupObj
+                    ? html`<a
+                          href=${toAdminInterface(`identity/groups/${item.destinationGroupObj.pk}`)}
+                          >${item.destinationGroupObj.name}</a
+                      >`
+                    : msg("-")
+            }`,
+            html`<div class="ak-c-table__actions">
+                ${IconEditButton(RuleForm, item.pk, item.name)}
 
                 <ak-rbac-object-permission-modal
-                    model=${RbacPermissionsAssignedByUsersListModelEnum.AuthentikEventsNotificationrule}
+                    model=${ModelEnum.AuthentikEventsNotificationrule}
                     objectPk=${item.pk}
                 >
-                </ak-rbac-object-permission-modal>`,
+                </ak-rbac-object-permission-modal>
+            </div>`,
         ];
     }
 
-    renderObjectCreate(): TemplateResult {
-        return html`
-            <ak-forms-modal>
-                <span slot="submit"> ${msg("Create")} </span>
-                <span slot="header"> ${msg("Create Notification Rule")} </span>
-                <ak-event-rule-form slot="form"> </ak-event-rule-form>
-                <button slot="trigger" class="pf-c-button pf-m-primary">${msg("Create")}</button>
-            </ak-forms-modal>
-        `;
+    protected override renderObjectCreate(): SlottedTemplateResult {
+        return ModalInvokerButton(RuleForm);
     }
 
-    renderExpanded(item: NotificationRule): TemplateResult {
-        return html` <td role="cell" colspan="4">
-            <div class="pf-c-table__expandable-row-content">
-                <p>
-                    ${msg(
-                        `These bindings control upon which events this rule triggers.
-Bindings to groups/users are checked against the user of the event.`,
-                    )}
-                </p>
-                <ak-bound-policies-list .target=${item.pk}> </ak-bound-policies-list>
-            </div>
-        </td>`;
+    protected override renderExpanded(item: NotificationRule) {
+        const boundPolicies = renderBoundPoliciesExpansion({
+            target: item.pk,
+            description: msg(
+                `These bindings control upon which events this rule triggers.
+                Bindings to groups/users are checked against the user of the event.`,
+            ),
+        });
+
+        return [boundPolicies, taskCard(NOTIFICATION_MODEL, item.pk)];
     }
 }
 

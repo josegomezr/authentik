@@ -1,105 +1,114 @@
 ---
-title: Github
-support_level: authentik
+title: Log in with GitHub
+sidebar_label: GitHub
+tags:
+    - source
+    - github
 ---
 
-Allows users to authenticate using their Github credentials
+This source lets users authenticate with their GitHub credentials by configuring GitHub as a federated identity provider with OAuth 2.0.
 
 ## Preparation
 
 The following placeholders are used in this guide:
 
 - `authentik.company` is the FQDN of the authentik installation.
-- `www.my.company` Homepage URL for your site
+- `www.my.company` is the Homepage URL for your site
 
-## Github
+## GitHub configuration
 
-1. Create an OAuth app under Developer Settings https://github.com/settings/developers by clicking on the **Register a new application**
+To integrate GitHub with authentik, you need to create an OAuth application in GitHub Developer Settings.
 
-![Register OAuth App](./githubdeveloper1.png)
+1. Log in to GitHub and open the [Developer Settings](https://github.com/settings/developers) menu.
+2. Create an OAuth app by clicking on the **Register a new application** button and set the following values:
+    - **Application Name**: `authentik`
+    - **Homepage URL**: `www.my.company`
+    - **Authorization callback URL**: `https://authentik.company/source/oauth/callback/github`
 
-2. **Application Name:** Choose a name users will recognize ie: authentik
-3. **Homepage URL:** www.my.company
-4. **Authorization callback URL:**: https://authentik.company/source/oauth/callback/github
-5. Click **Register Application**
+3. Click **Register Application**
+4. Click **Generate a new client secret** and take note of the **Client Secret** and **Client ID**. These values will be required in the next section.
 
-Example screenshot
+## authentik configuration
 
-![](./githubdeveloperexample.png)
+To support the integration of GitHub with authentik, you need to create a GitHub OAuth source in authentik.
 
-6. Copy the **Client ID** and _save it for later_
-7. Click **Generate a new client secret** and _save it for later_ You will not be able to see the secret again, so be sure to copy it now.
+1. Log in to authentik as an administrator and open the authentik Admin interface.
+2. Navigate to **Directory** > **Federation and Social login**, click **New Source**, and then configure the following settings:
+    - **Select type**: select **GitHub OAuth Source** as the source type.
+    - **Create GitHub OAuth Source**: provide a name, a slug that must match the slug used in the GitHub `Authorization callback URL` field (e.g. `github`), and set the following required configurations:
+        - **Protocol settings**
+            - **Consumer key**: `<client_ID>`
+            - **Consumer secret**: `<client_secret>`
+            - **Scopes** _(optional)_: define any further access scopes.
+3. Click **Finish** to save your settings.
 
-## authentik
-
-8. Under _Directory -> Federation & Social login_ Click **Create Github OAuth Source**
-
-9. **Name:** Choose a name (For the example I use Github)
-10. **Slug:** github (If you choose a different slug the URLs will need to be updated to reflect the change)
-11. **Consumer Key:** Client ID from step 6
-12. **Consumer Secret:** Client Secret from step 7
-
-Here is an example of a complete authentik Github OAuth Source
-
-![](./githubexample2.png)
-
-Save, and you now have Github as a source.
-
-:::note
-For more details on how-to have the new source display on the Login Page see [here](../../index.md#add-sources-to-default-login-page).
+:::info Display new source on login screen
+For instructions on how to display the new source on the authentik login page, refer to the [Add sources to default login page documentation](../../index.mdx#add-sources-to-default-login-page).
 :::
 
-### Checking for membership of a GitHub Organisation
-
-To check if the user is member of an organisation, you can use the following policy on your flows:
-
-:::info
-Make sure to include `read:org` in the sources' _Scopes_ setting.
+:::info Embed new source in flow :ak-enterprise
+For instructions on embedding the new source within a flow, such as an authorization flow, refer to the [Source Stage documentation](../../../../add-secure-apps/flows-stages/stages/source/).
 :::
+
+## Optional additional configuration
+
+### Check for membership of a GitHub organization
+
+GitHub's profile response does not contain organization membership. A source property mapping can use the OAuth client and token to query the membership API. The mapping below records whether the user is an active member and synchronizes a source-linked authentik group for active members.
+
+1. Edit the GitHub OAuth source under **Directory** > **Federation and Social login**. Add `read:org` under **Protocol settings** > **Scopes**, and then click **Update**.
+2. Navigate to **Customization** > **Property Mappings**. Click **Create**, select **OAuth Source Property Mapping**, and then click **Next**.
+3. Provide a name and enter this expression. Replace `your_organization` with the GitHub organization login.
 
 ```python
-# Ensure flow is only run during oauth logins via Github
-if context["source"].provider_type != "github":
-    return True
-
-accepted_org = "foo"
-
-# Get the user-source connection object from the context, and get the access token
-connection = context["goauthentik.io/sources/connection"]
-access_token = connection.access_token
-
-# We also access the user info authentik already retrieved, to get the correct username
-github_username = context["oauth_userinfo"]
-
-# Github does not include Organisations in the userinfo endpoint, so we have to call another URL
-
-orgs_response = requests.get(
-    "https://api.github.com/user/orgs",
-    auth=(github_username["login"], access_token),
-    headers={
-        "accept": "application/vnd.github.v3+json"
-    }
+organization = "your_organization"
+response = client.do_request(
+    "GET",
+    f"https://api.github.com/user/memberships/orgs/{organization}",
+    token=token,
 )
-orgs_response.raise_for_status()
-orgs = orgs_response.json()
+if response.status_code == 404:
+    active = False
+else:
+    response.raise_for_status()
+    active = response.json().get("state") == "active"
 
-# `orgs` will be formatted like this
-# [
-#     {
-#         "login": "goauthentik",
-#         [...]
-#     }
-# ]
-user_matched = any(org['login'] == accepted_org for org in orgs)
-if not user_matched:
-    ak_message(f"User is not member of {accepted_org}.")
-return user_matched
+return {
+    "attributes": {"github_org_membership": {"organization": organization, "active": active}},
+    "groups": [f"github:{organization}"] if active else [],
+}
 ```
 
-If a user is not member of the chosen organisation, they will see this message
+4. Click **Finish**. Edit the GitHub OAuth source again and add the mapping under **OAuth Attribute mapping** > **User Property Mappings** > **Selected User Property Mappings**. Click **Update**.
 
-![](./github_org_membership.png)
+authentik creates the `github:<organization>` group using the source's default group matching mode. It reconciles source-linked membership after successful logins. If the GitHub API returns an error other than 404, the mapping stops the login rather than treating an API failure as a membership denial.
 
-:::note
-For instructions on how to display the new source on the authentik login page, refer to the [Add sources to default login page documentation](../../index.md#add-sources-to-default-login-page).
-:::
+To deny login to users outside the organization, create an **Expression Policy** with this expression and bind it to both the source's enrollment and authentication flows:
+
+```python
+from authentik.sources.oauth.models import OAuthSource
+
+source = request.context.get("source")
+if not isinstance(source, OAuthSource) or source.provider_type != "github":
+    return True
+
+membership = request.context.get("prompt_data", {}).get("attributes", {}).get(
+    "github_org_membership", {}
+)
+if not membership.get("active"):
+    ak_message("You are not an active member of the required GitHub organization.")
+    return False
+return True
+```
+
+The policy reads the property mapping's result from the flow's `prompt_data`. Binding it to both flows covers new and returning users. For binding steps, see [Bind a policy to a flow](../../../../customize/policies/working_with_policies.mdx#bind-a-policy-to-a-flow).
+
+Flows use the **ANY** policy engine mode by default, so a flow passes when any one of its bound policies passes. The default source flows, `default-source-enrollment` and `default-source-authentication`, already bind a policy that passes on every source login, so in **ANY** mode the organization policy never denies a user. Edit each flow, and under **Behavior settings**, set **Policy engine mode** to **ALL**. See [policy bindings and evaluation](../../../../customize/policies/bindings.mdx#policy-engine-mode) for details.
+
+If the policy denies a returning user, the group update stage does not run. Any group membership from an earlier successful login remains until that user logs in successfully again or you remove it separately. Use the policy result, not the synchronized group, when you need to enforce current organization membership at login.
+
+## Source property mappings
+
+The organization example above uses an OAuth source property mapping to query GitHub. See the [source property mappings overview](../../property-mappings/index.mdx) and [OAuth expression data](../../protocols/oauth/index.mdx#expression-data) for other fields and client methods.
+
+## Resources

@@ -24,6 +24,9 @@ const defaultConfigPath = "./authentik/lib/default.yml"
 
 func getConfigPaths() []string {
 	configPaths := []string{defaultConfigPath, "/etc/authentik/config.yml", ""}
+	if workspace := os.Getenv("WORKSPACE_DIR"); workspace != "" {
+		_ = os.Chdir(workspace)
+	}
 	globConfigPaths, _ := filepath.Glob("/etc/authentik/config.d/*.yml")
 	configPaths = append(configPaths, globConfigPaths...)
 
@@ -125,9 +128,9 @@ func (c *Config) fromEnv() error {
 	return nil
 }
 
-func (c *Config) walkScheme(v interface{}) {
+func (c *Config) walkScheme(v any) {
 	rv := reflect.ValueOf(v)
-	if rv.Kind() != reflect.Ptr || rv.IsNil() {
+	if rv.Kind() != reflect.Pointer || rv.IsNil() {
 		return
 	}
 
@@ -166,8 +169,17 @@ func (c *Config) parseScheme(rawVal string) string {
 	case "env":
 		e, ok := os.LookupEnv(u.Host)
 		if ok {
+			log.WithFields(log.Fields{
+				"env_var": u.Host,
+				"found":   true,
+			}).Trace("Resolved environment variable")
 			return e
 		}
+		log.WithFields(log.Fields{
+			"env_var":  u.Host,
+			"found":    false,
+			"fallback": u.RawQuery,
+		}).Warn("Environment variable not found, using fallback")
 		return u.RawQuery
 	case "file":
 		d, err := os.ReadFile(u.Path)

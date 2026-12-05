@@ -1,11 +1,12 @@
 import "#elements/messages/MessageContainer";
 import "../components/ak-dual-select-selected-pane.js";
 import "./sb-host-provider.js";
-
 import { AkDualSelectSelectedPane } from "../components/ak-dual-select-selected-pane.js";
 
+import { DualSelectPair } from "#elements/ak-dual-select/types";
+
 import { Meta, StoryObj } from "@storybook/web-components";
-import { slug } from "github-slugger";
+import { kebabCase } from "change-case";
 
 import { html, TemplateResult } from "lit";
 
@@ -20,7 +21,9 @@ const metadata: Meta<AkDualSelectSelectedPane> = {
         },
     },
     argTypes: {
-        // @ts-ignore
+        // @ts-expect-error Typescript is unaware that arguments for components
+        // are treated as properties, and properties are typically renamed to lower case,
+        // even if the variable is not.
         options: {
             type: "string",
             description: "An array of [key, label] pairs of what to show",
@@ -35,7 +38,7 @@ const metadata: Meta<AkDualSelectSelectedPane> = {
 export default metadata;
 
 const container = (testItem: TemplateResult) =>
-    html` <div style="background: #fff; padding: 2em">
+    html` <div style="padding: 2em">
         <style>
             li {
                 display: block;
@@ -54,6 +57,7 @@ const container = (testItem: TemplateResult) =>
 const handleMoveChanged = (result: any) => {
     const target = document.querySelector("#action-button-message-pad");
     target!.innerHTML = "";
+
     result.detail.forEach((key: string) => {
         target!.append(new DOMParser().parseFromString(`<li>${key}</li>`, "text/xml").firstChild!);
     });
@@ -85,7 +89,7 @@ const goodForYou = [
     "Cauliflower",
 ];
 
-const goodForYouPairs = goodForYou.map((key) => [slug(key), key]);
+const goodForYouPairs = goodForYou.map((key): DualSelectPair => [kebabCase(key), key]);
 
 export const Default: Story = {
     render: () =>

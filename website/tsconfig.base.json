@@ -6,23 +6,12 @@
 //
 // @see https://docusaurus.io/docs/typescript-support
 {
-    "extends": "@goauthentik/tsconfig",
+    "extends": "@goauthentik/tsconfig/web",
     "compilerOptions": {
-        "emitDeclarationOnly": true,
-        "checkJs": true,
-        "allowJs": true,
-        "composite": true,
-        "esModuleInterop": true,
-        "moduleResolution": "nodenext",
-        "module": "nodenext",
-        "allowImportingTsExtensions": true,
+        "module": "esnext",
         "jsx": "preserve",
         "lib": ["DOM", "DOM.Iterable", "ESNext"],
-        "baseUrl": "${configDir}",
         "rootDir": "${configDir}"
-    },
-    "paths": {
-        "@site/*": ["./*"]
     },
     "exclude": [
         // ---

@@ -1,13 +1,4 @@
-import { PFSize } from "#common/enums";
-
-import { AKElement } from "#elements/Base";
-import { ModalHideEvent, ModalShowEvent } from "#elements/controllers/ModalOrchestrationController";
-import { Form } from "#elements/forms/Form";
-
-import { msg } from "@lit/localize";
-import { css, CSSResult, html, nothing, TemplateResult } from "lit";
-import { customElement, property } from "lit/decorators.js";
-
+import { SlottedTemplateResult } from "../types.js";
 import PFBackdrop from "@patternfly/patternfly/components/Backdrop/backdrop.css";
 import PFButton from "@patternfly/patternfly/components/Button/button.css";
 import PFCard from "@patternfly/patternfly/components/Card/card.css";
@@ -18,12 +9,25 @@ import PFModalBox from "@patternfly/patternfly/components/ModalBox/modal-box.css
 import PFPage from "@patternfly/patternfly/components/Page/page.css";
 import PFTitle from "@patternfly/patternfly/components/Title/title.css";
 import PFBullseye from "@patternfly/patternfly/layouts/Bullseye/bullseye.css";
-import PFBase from "@patternfly/patternfly/patternfly-base.css";
+
+import { PFSize } from "#common/enums";
+
+import { AKElement } from "#elements/Base";
+import { ModalHideEvent, ModalShowEvent } from "#elements/controllers/ModalOrchestrationController";
+import { Form } from "#elements/forms/Form";
+
+import { msg } from "@lit/localize";
+import { css, CSSResult, html, nothing, TemplateResult } from "lit";
+import { customElement, property } from "lit/decorators.js";
 
 export const MODAL_BUTTON_STYLES = css`
     :host {
         text-align: left;
         font-size: var(--pf-global--FontSize--md);
+
+        /* Fixes issue where browser inherits from modal parent with more restrictive style. */
+        cursor: initial;
+        user-select: text;
     }
     .pf-c-modal-box > .pf-c-button + * {
         margin-right: 0;
@@ -35,24 +39,17 @@ export const MODAL_BUTTON_STYLES = css`
 `;
 
 @customElement("ak-modal-button")
-export class ModalButton extends AKElement {
-    //#region Properties
-
+export abstract class ModalButton extends AKElement {
     @property()
-    size: PFSize = PFSize.Large;
+    public size: PFSize = PFSize.Large;
 
     @property({ type: Boolean })
-    open = false;
+    public open = false;
 
     @property({ type: Boolean })
-    locked = false;
-
-    //#endregion
-
-    handlerBound = false;
+    public locked = false;
 
     static styles: CSSResult[] = [
-        PFBase,
         PFButton,
         PFModalBox,
         PFForm,
@@ -74,50 +71,71 @@ export class ModalButton extends AKElement {
         `,
     ];
 
-    closeModal() {
-        this.resetForms();
-        this.open = false;
-    }
-
-    resetForms(): void {
-        for (const form of this.querySelectorAll<Form | HTMLFormElement>("[slot=form]")) {
+    public resetForms(): void {
+        this.querySelectorAll<Form>("[slot=form]").forEach((form) => {
             form.reset?.();
-        }
-    }
-
-    onClick(): void {
-        this.open = true;
-        this.dispatchEvent(new ModalShowEvent(this));
-        this.querySelectorAll("*").forEach((child) => {
-            if ("requestUpdate" in child) {
-                (child as AKElement).requestUpdate();
-            }
         });
     }
 
-    //#region Render
+    /**
+     * Close the modal.
+     */
+    public close = () => {
+        this.resetForms();
+        this.open = false;
+    };
 
-    renderModalInner(): TemplateResult | typeof nothing {
+    /**
+     * Show the modal.
+     */
+    public show = (event?: PointerEvent): void => {
+        event?.preventDefault();
+        this.open = true;
+
+        const evt = new ModalShowEvent(this);
+        this.dispatchEvent(evt);
+
+        this.querySelectorAll<AKElement>("*").forEach((child) => {
+            child.dispatchEvent(evt);
+            child.requestUpdate?.();
+        });
+    };
+
+    #closeListener = () => {
+        const evt = new ModalHideEvent(this);
+        this.dispatchEvent(evt);
+
+        this.querySelectorAll<AKElement>("*").forEach((child) => {
+            child.dispatchEvent(evt);
+        });
+    };
+
+    #backdropListener = (event: PointerEvent) => {
+        event.stopPropagation();
+    };
+
+    /**
+     * @abstract
+     */
+    protected renderModalInner(): SlottedTemplateResult {
         return html`<slot name="modal"></slot>`;
     }
 
-    renderModal(): TemplateResult {
-        return html`<div
-            class="pf-c-backdrop"
-            @click=${(e: PointerEvent) => {
-                e.stopPropagation();
-            }}
-        >
-            <div class="pf-l-bullseye">
+    /**
+     * @abstract
+     */
+    protected renderModal(): SlottedTemplateResult {
+        return html`<div class="pf-c-backdrop" @click=${this.#backdropListener} role="presentation">
+            <div class="pf-l-bullseye" role="presentation">
                 <div
                     class="pf-c-modal-box ${this.size} ${this.locked ? "locked" : ""}"
                     role="dialog"
                     aria-modal="true"
+                    aria-labelledby="modal-title"
+                    aria-describedby="modal-description"
                 >
                     <button
-                        @click=${() => {
-                            this.dispatchEvent(new ModalHideEvent(this));
-                        }}
+                        @click=${this.#closeListener}
                         class="pf-c-button pf-m-plain"
                         type="button"
                         aria-label=${msg("Close dialog")}
@@ -131,7 +149,7 @@ export class ModalButton extends AKElement {
     }
 
     render(): TemplateResult {
-        return html` <slot name="trigger" @click=${() => this.onClick()}></slot>
+        return html` <slot name="trigger" @click=${this.show}></slot>
             ${this.open ? this.renderModal() : nothing}`;
     }
 

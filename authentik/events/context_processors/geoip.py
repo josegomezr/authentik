@@ -1,14 +1,14 @@
 """events GeoIP Reader"""
 
-from typing import TYPE_CHECKING, Optional, TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
 from django.http import HttpRequest
 from geoip2.errors import GeoIP2Error
 from geoip2.models import City
-from sentry_sdk import start_span
 
 from authentik.events.context_processors.mmdb import MMDBContextProcessor
 from authentik.lib.config import CONFIG
+from authentik.lib.tracing import active_tracer
 from authentik.root.middleware import ClientIPMiddleware
 
 if TYPE_CHECKING:
@@ -19,17 +19,20 @@ if TYPE_CHECKING:
 class GeoIPDict(TypedDict):
     """GeoIP Details"""
 
-    continent: str
-    country: str
-    lat: float
-    long: float
+    continent: str | None
+    country: str | None
+    lat: float | None
+    long: float | None
     city: str
 
 
 class GeoIPContextProcessor(MMDBContextProcessor):
     """Slim wrapper around GeoIP API"""
 
-    def capability(self) -> Optional["Capabilities"]:
+    default_path = "/geoip/dbip-city-lite.mmdb"
+    legacy_path = "/geoip/GeoLite2-City.mmdb"
+
+    def capability(self) -> Capabilities | None:
         from authentik.api.v3.config import Capabilities
 
         return Capabilities.CAN_GEO_IP
@@ -37,7 +40,7 @@ class GeoIPContextProcessor(MMDBContextProcessor):
     def path(self) -> str | None:
         return CONFIG.get("events.context_processors.geoip")
 
-    def enrich_event(self, event: "Event"):
+    def enrich_event(self, event: Event):
         city = self.city_dict(event.client_ip)
         if not city:
             return
@@ -49,7 +52,7 @@ class GeoIPContextProcessor(MMDBContextProcessor):
 
     def city(self, ip_address: str) -> City | None:
         """Wrapper for Reader.city"""
-        with start_span(
+        with active_tracer().start_span(
             op="authentik.events.geo.city",
             name=ip_address,
         ):
@@ -58,10 +61,10 @@ class GeoIPContextProcessor(MMDBContextProcessor):
             self.check_expired()
             try:
                 return self.reader.city(ip_address)
-            except (GeoIP2Error, ValueError):
+            except GeoIP2Error, ValueError:
                 return None
 
-    def city_to_dict(self, city: City | None) -> GeoIPDict:
+    def city_to_dict(self, city: City | None) -> GeoIPDict | dict:
         """Convert City to dict"""
         if not city:
             return {}

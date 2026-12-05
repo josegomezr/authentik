@@ -1,7 +1,6 @@
-import "#admin/common/ak-crypto-certificate-search";
-import "#admin/common/ak-flow-search/ak-flow-search";
-import "#components/ak-hidden-text-input";
+import "#components/ak-switch-input";
 import "#components/ak-radio-input";
+import "#components/ak-secret-text-input";
 import "#components/ak-text-input";
 import "#components/ak-textarea-input";
 import "#elements/ak-array-input";
@@ -12,25 +11,33 @@ import "#elements/forms/HorizontalFormElement";
 import "#elements/forms/Radio";
 import "#elements/forms/SearchSelect/index";
 import "#elements/utils/TimeDeltaHelp";
-
+import "#admin/providers/oauth2/OAuth2ProviderRedirectURI";
+import "#elements/ak-checkbox-group/ak-checkbox-group";
 import { propertyMappingsProvider, propertyMappingsSelector } from "./OAuth2ProviderFormHelpers.js";
 import { oauth2ProvidersProvider, oauth2ProvidersSelector } from "./OAuth2ProvidersProvider.js";
 import { oauth2SourcesProvider, oauth2SourcesSelector } from "./OAuth2Sources.js";
 
 import { ascii_letters, digits, randomString } from "#common/utils";
 
+import { RadioOption } from "#elements/forms/Radio";
+
+import { AKCertificateSearch } from "#admin/common/AKCertificateSearch";
+import { JWEEncryptionKeyTypes, JWTSigningKeyTypes } from "#admin/common/certificate-key-types";
 import {
-    akOAuthRedirectURIInput,
-    IRedirectURIInput,
-} from "#admin/providers/oauth2/OAuth2ProviderRedirectURI";
+    AKAuthenticationFlowField,
+    AKAuthorizationFlowField,
+    AKInvalidationFlowField,
+} from "#admin/providers/components/flow-fields";
 
 import {
     ClientTypeEnum,
-    FlowsInstancesListDesignationEnum,
+    GrantTypeEnum,
     IssuerModeEnum,
     MatchingModeEnum,
     OAuth2Provider,
+    OAuth2ProviderLogoutMethodEnum,
     RedirectURI,
+    RedirectURITypeEnum,
     SubModeEnum,
     ValidationError,
 } from "@goauthentik/api";
@@ -39,7 +46,7 @@ import { msg } from "@lit/localize";
 import { html } from "lit";
 import { ifDefined } from "lit/directives/if-defined.js";
 
-export const clientTypeOptions = [
+export const clientTypeOptions: RadioOption<ClientTypeEnum>[] = [
     {
         label: msg("Confidential"),
         value: ClientTypeEnum.Confidential,
@@ -57,7 +64,21 @@ export const clientTypeOptions = [
     },
 ];
 
-export const subjectModeOptions = [
+export const logoutMethodOptions: RadioOption<OAuth2ProviderLogoutMethodEnum>[] = [
+    {
+        label: msg("Back-channel"),
+        value: OAuth2ProviderLogoutMethodEnum.Backchannel,
+        default: true,
+        description: html`${msg("Server-to-server logout notifications")}`,
+    },
+    {
+        label: msg("Front-channel"),
+        value: OAuth2ProviderLogoutMethodEnum.Frontchannel,
+        description: html`${msg("Browser iframe logout notifications")}`,
+    },
+];
+
+export const subjectModeOptions: RadioOption<SubModeEnum>[] = [
     {
         label: msg("Based on the User's hashed ID"),
         value: SubModeEnum.HashedUserId,
@@ -89,7 +110,7 @@ export const subjectModeOptions = [
     },
 ];
 
-export const issuerModeOptions = [
+export const issuerModeOptions: RadioOption<IssuerModeEnum>[] = [
     {
         label: msg("Each provider has a different issuer, based on the application slug"),
         value: IssuerModeEnum.PerProvider,
@@ -101,62 +122,87 @@ export const issuerModeOptions = [
     },
 ];
 
-const redirectUriHelpMessages = [
+const redirectUriHelpMessages: string[] = [
     msg(
-        "Valid redirect URIs after a successful authorization flow. Also specify any origins here for Implicit flows.",
+        "Valid redirect URIs after a successful authorization or invalidation flow. Also specify any origins here for Implicit flows. Use the type dropdown to designate URIs for authorization or post-logout redirection.",
     ),
     msg(
-        "If no explicit redirect URIs are specified, the first successfully used redirect URI will be saved.",
+        "If no explicit authorization redirect URIs are specified, the first successfully used authorization redirect URI will be saved.",
     ),
     msg(
         'To allow any redirect URI, set the mode to Regex and the value to ".*". Be aware of the possible security implications this can have.',
     ),
 ];
 
-export const redirectUriHelp = html`${redirectUriHelpMessages.map(
-    (m) => html`<p class="pf-c-form__helper-text">${m}</p>`,
-)}`;
+const grantTypes = [
+    [GrantTypeEnum.AuthorizationCode, msg("Authorization Code")],
+    [GrantTypeEnum.Implicit, msg("Implicit")],
+    [GrantTypeEnum.Hybrid, msg("Hybrid")],
+    [GrantTypeEnum.RefreshToken, msg("Refresh token")],
+    [GrantTypeEnum.ClientCredentials, msg("Client credentials")],
+    [GrantTypeEnum.Password, msg("Password")],
+    [GrantTypeEnum.UrnIetfParamsOauthGrantTypeDeviceCode, msg("Device-code")],
+    [GrantTypeEnum.UrnIetfParamsOauthGrantTypeTokenExchange, msg("Token exchange")],
+];
+
+const defaultGrantTypes = [
+    // TODO: Clean up defaults after 2026
+    GrantTypeEnum.AuthorizationCode,
+    GrantTypeEnum.Implicit,
+    GrantTypeEnum.Hybrid,
+    GrantTypeEnum.RefreshToken,
+    GrantTypeEnum.ClientCredentials,
+    GrantTypeEnum.Password,
+    GrantTypeEnum.UrnIetfParamsOauthGrantTypeDeviceCode,
+];
 
 type ShowClientSecret = (show: boolean) => void;
-const defaultShowClientSecret: ShowClientSecret = (_show) => undefined;
 
-export function renderForm(
-    provider: Partial<OAuth2Provider>,
-    errors: ValidationError,
+type ShowLogoutMethod = (show: boolean) => void;
+
+export interface OAuth2ProviderFormProps {
+    provider?: Partial<OAuth2Provider> | null;
+    errors?: ValidationError | null;
+    showClientSecret?: boolean;
+    showClientSecretCallback?: ShowClientSecret;
+    showLogoutMethod: boolean;
+    showLogoutMethodCallback: ShowLogoutMethod;
+}
+
+export function renderForm({
+    provider,
+    errors,
     showClientSecret = false,
-    showClientSecretCallback: ShowClientSecret = defaultShowClientSecret,
-) {
+    showClientSecretCallback = (_show) => undefined,
+    showLogoutMethod = false,
+    showLogoutMethodCallback = (_show) => undefined,
+}: OAuth2ProviderFormProps) {
+    provider ||= {};
+    errors ||= {};
+
     return html` <ak-text-input
             name="name"
-            label=${msg("Name")}
-            value=${ifDefined(provider?.name)}
+            placeholder=${msg("Type a provider name...")}
+            autocomplete="off"
+            label=${msg("Provider Name")}
+            value=${ifDefined(provider.name)}
+            .errorMessages=${errors.name}
             required
         ></ak-text-input>
 
-        <ak-form-element-horizontal
-            name="authorizationFlow"
-            label=${msg("Authorization flow")}
-            required
-        >
-            <ak-flow-search
-                flowType=${FlowsInstancesListDesignationEnum.Authorization}
-                .currentFlow=${provider?.authorizationFlow}
-                required
-            ></ak-flow-search>
-            <p class="pf-c-form__helper-text">
-                ${msg("Flow used when authorizing this provider.")}
-            </p>
-        </ak-form-element-horizontal>
-        <ak-form-group expanded>
-            <span slot="header"> ${msg("Protocol settings")} </span>
-            <div slot="body" class="pf-c-form">
+        ${AKAuthorizationFlowField({
+            value: provider.authorizationFlow,
+            errors: errors.authorizationFlow,
+        })}
+        <ak-form-group open label="${msg("Protocol settings")}">
+            <div class="pf-c-form">
                 <ak-radio-input
                     name="clientType"
-                    label=${msg("Client type")}
-                    .value=${provider?.clientType}
+                    label=${msg("Client Type")}
+                    .value=${provider.clientType}
                     required
                     @change=${(ev: CustomEvent<{ value: ClientTypeEnum }>) => {
-                        showClientSecretCallback(ev.detail.value !== ClientTypeEnum.Public);
+                        showClientSecretCallback?.(ev.detail.value !== ClientTypeEnum.Public);
                     }}
                     .options=${clientTypeOptions}
                 >
@@ -164,100 +210,138 @@ export function renderForm(
                 <ak-text-input
                     name="clientId"
                     label=${msg("Client ID")}
-                    value="${provider?.clientId ?? randomString(40, ascii_letters + digits)}"
+                    value="${provider.clientId ?? randomString(40, ascii_letters + digits)}"
                     required
                     input-hint="code"
+                    .errorMessages=${errors.clientId}
                 >
                 </ak-text-input>
-                <ak-hidden-text-input
+                <ak-secret-text-input
                     name="clientSecret"
-                    autocomplete="off"
                     label=${msg("Client Secret")}
-                    value="${provider?.clientSecret ?? randomString(128, ascii_letters + digits)}"
+                    value=${ifDefined(
+                        provider.pk
+                            ? provider.clientSecret
+                            : randomString(128, ascii_letters + digits),
+                    )}
                     input-hint="code"
+                    plaintext
+                    ?revealed=${!provider.pk}
                     ?hidden=${!showClientSecret}
                 >
-                </ak-hidden-text-input>
+                </ak-secret-text-input>
+                <ak-form-element-horizontal label=${msg("Grant Types")} required name="grantTypes">
+                    <ak-checkbox-group
+                        name="users"
+                        class="user-field-select"
+                        .options=${grantTypes}
+                        .value=${grantTypes
+                            .map((grantType) => grantType[0])
+                            .filter(
+                                (type) =>
+                                    (provider?.grantTypes || defaultGrantTypes).filter(
+                                        (isField) => {
+                                            return type === isField;
+                                        },
+                                    ).length > 0,
+                            )}
+                    ></ak-checkbox-group>
+                    <p class="pf-c-form__helper-text">
+                        ${msg("Grant types this provider may use.")}
+                    </p>
+                </ak-form-element-horizontal>
                 <ak-form-element-horizontal
                     label=${msg("Redirect URIs/Origins (RegEx)")}
                     name="redirectUris"
                 >
                     <ak-array-input
-                        .items=${provider?.redirectUris ?? []}
-                        .newItem=${() => ({ matchingMode: MatchingModeEnum.Strict, url: "" })}
-                        .row=${(f?: RedirectURI) =>
-                            akOAuthRedirectURIInput({
-                                ".redirectURI": f,
-                                "style": "width: 100%",
-                                "name": "oauth2-redirect-uri",
-                            } as unknown as IRedirectURIInput)}
+                        .items=${provider.redirectUris ?? []}
+                        .newItem=${() => ({
+                            matchingMode: MatchingModeEnum.Strict,
+                            url: "",
+                            redirectUriType: RedirectURITypeEnum.Authorization,
+                        })}
+                        .row=${(redirectURI: RedirectURI, idx: number) => {
+                            return html`<ak-provider-oauth2-redirect-uri
+                                .redirectURI=${redirectURI}
+                                name="oauth2-redirect-uri"
+                                style="width: 100%"
+                                input-id="redirect-uri-${idx}"
+                            ></ak-provider-oauth2-redirect-uri>`;
+                        }}
                     >
                     </ak-array-input>
-                    ${redirectUriHelp}
+                    ${redirectUriHelpMessages.map(
+                        (m) => html`<p class="pf-c-form__helper-text">${m}</p>`,
+                    )}
                 </ak-form-element-horizontal>
+
+                <ak-text-input
+                    label=${msg("Logout URI")}
+                    name="logoutUri"
+                    value="${provider?.logoutUri ?? ""}"
+                    input-hint="code"
+                    inputmode="url"
+                    placeholder=${msg("https://...")}
+                    .help=${msg(
+                        "URI to send logout notifications to when users log out. Required for OpenID Connect Logout functionality.",
+                    )}
+                    @input=${(ev: Event) => {
+                        const target = ev.target as HTMLInputElement;
+                        showLogoutMethodCallback?.(!!target.value);
+                    }}
+                ></ak-text-input>
+
+                ${
+                    showLogoutMethod
+                        ? html`<ak-radio-input
+                              label=${msg("Logout Method")}
+                              name="logoutMethod"
+                              .value=${
+                                  provider.logoutMethod ||
+                                  OAuth2ProviderLogoutMethodEnum.Backchannel
+                              }
+                              required
+                              .options=${logoutMethodOptions}
+                              .help=${msg(
+                                  "The logout method determines how the logout URI is called — back-channel (server-to-server) or front-channel (browser iframe).",
+                              )}
+                          ></ak-radio-input>`
+                        : html``
+                }
 
                 <ak-form-element-horizontal label=${msg("Signing Key")} name="signingKey">
-                    <!-- NOTE: 'null' cast to 'undefined' on signingKey to satisfy Lit requirements -->
-                    <ak-crypto-certificate-search
-                        certificate=${ifDefined(provider?.signingKey ?? undefined)}
-                        singleton
-                    ></ak-crypto-certificate-search>
-                    <p class="pf-c-form__helper-text">${msg("Key used to sign the tokens.")}</p>
-                </ak-form-element-horizontal>
-                <ak-form-element-horizontal label=${msg("Encryption Key")} name="encryptionKey">
-                    <!-- NOTE: 'null' cast to 'undefined' on encryptionKey to satisfy Lit requirements -->
-                    <ak-crypto-certificate-search
-                        certificate=${ifDefined(provider?.encryptionKey ?? undefined)}
-                    ></ak-crypto-certificate-search>
-                    <p class="pf-c-form__helper-text">${msg("Key used to encrypt the tokens.")}</p>
-                </ak-form-element-horizontal>
-            </div>
-        </ak-form-group>
-
-        <ak-form-group>
-            <span slot="header"> ${msg("Advanced flow settings")} </span>
-            <div slot="body" class="pf-c-form">
-                <ak-form-element-horizontal
-                    name="authenticationFlow"
-                    label=${msg("Authentication flow")}
-                >
-                    <ak-flow-search
-                        flowType=${FlowsInstancesListDesignationEnum.Authentication}
-                        .currentFlow=${provider?.authenticationFlow}
-                    ></ak-flow-search>
+                    ${AKCertificateSearch({ name: "signingKey", label: msg("Signing Key"), placeholder: msg("Select a signing key..."), value: provider.signingKey, singleton: !provider.pk, allowedKeyTypes: JWTSigningKeyTypes })}
                     <p class="pf-c-form__helper-text">
                         ${msg(
-                            "Flow used when a user access this provider and is not authenticated.",
+                            "Key used to sign tokens. If no signing key is selected, tokens are signed with HS256 using this provider's client secret.",
                         )}
                     </p>
                 </ak-form-element-horizontal>
-                <ak-form-element-horizontal
-                    label=${msg("Invalidation flow")}
-                    name="invalidationFlow"
-                    required
-                >
-                    <ak-flow-search
-                        flowType=${FlowsInstancesListDesignationEnum.Invalidation}
-                        .currentFlow=${provider?.invalidationFlow}
-                        defaultFlowSlug="default-provider-invalidation-flow"
-                        required
-                    ></ak-flow-search>
-                    <p class="pf-c-form__helper-text">
-                        ${msg("Flow used when logging out of this provider.")}
-                    </p>
-                </ak-form-element-horizontal>
             </div>
         </ak-form-group>
 
-        <ak-form-group>
-            <span slot="header"> ${msg("Advanced protocol settings")} </span>
-            <div slot="body" class="pf-c-form">
+        <ak-form-group label=${msg("Advanced flow settings")}>
+            <div class="pf-c-form">
+                ${AKAuthenticationFlowField({
+                    value: provider.authenticationFlow,
+                    errors: errors.authenticationFlow,
+                })}
+                ${AKInvalidationFlowField({
+                    value: provider.invalidationFlow,
+                    errors: errors.invalidationFlow,
+                })}
+            </div>
+        </ak-form-group>
+
+        <ak-form-group label="${msg("Advanced protocol settings")}">
+            <div class="pf-c-form">
                 <ak-text-input
                     name="accessCodeValidity"
-                    label=${msg("Access code validity")}
+                    label=${msg("Access Code Validity")}
                     input-hint="code"
                     required
-                    value="${provider?.accessCodeValidity ?? "minutes=1"}"
+                    value="${provider.accessCodeValidity ?? "minutes=1"}"
                     .bighelp=${html`<p class="pf-c-form__helper-text">
                             ${msg("Configure how long access codes are valid for.")}
                         </p>
@@ -266,8 +350,8 @@ export function renderForm(
                 </ak-text-input>
                 <ak-text-input
                     name="accessTokenValidity"
-                    label=${msg("Access Token validity")}
-                    value="${provider?.accessTokenValidity ?? "minutes=5"}"
+                    label=${msg("Access Token Validity")}
+                    value="${provider.accessTokenValidity ?? "minutes=5"}"
                     input-hint="code"
                     required
                     .bighelp=${html` <p class="pf-c-form__helper-text">
@@ -279,8 +363,8 @@ export function renderForm(
 
                 <ak-text-input
                     name="refreshTokenValidity"
-                    label=${msg("Refresh Token validity")}
-                    value="${provider?.refreshTokenValidity ?? "days=30"}"
+                    label=${msg("Refresh Token Validity")}
+                    value="${provider.refreshTokenValidity ?? "days=30"}"
                     input-hint="code"
                     required
                     .bighelp=${html` <p class="pf-c-form__helper-text">
@@ -289,10 +373,24 @@ export function renderForm(
                         <ak-utils-time-delta-help></ak-utils-time-delta-help>`}
                 >
                 </ak-text-input>
+                <ak-text-input
+                    name="refreshTokenThreshold"
+                    label=${msg("Refresh Token Threshold")}
+                    value="${provider?.refreshTokenThreshold ?? "hours=1"}"
+                    input-hint="code"
+                    required
+                    .bighelp=${html` <p class="pf-c-form__helper-text">
+                            ${msg(
+                                "When renewing a refresh token, if the existing refresh token's expiry is within this threshold, the refresh token will be renewed. Set to seconds=0 to always renew the refresh token.",
+                            )}
+                        </p>
+                        <ak-utils-time-delta-help></ak-utils-time-delta-help>`}
+                >
+                </ak-text-input>
                 <ak-form-element-horizontal label=${msg("Scopes")} name="propertyMappings">
                     <ak-dual-select-dynamic-selected
                         .provider=${propertyMappingsProvider}
-                        .selector=${propertyMappingsSelector(provider?.propertyMappings)}
+                        .selector=${propertyMappingsSelector(provider.propertyMappings)}
                         available-label=${msg("Available Scopes")}
                         selected-label=${msg("Selected Scopes")}
                     ></ak-dual-select-dynamic-selected>
@@ -303,12 +401,25 @@ export function renderForm(
                         )}
                     </p>
                 </ak-form-element-horizontal>
+                <ak-form-element-horizontal label=${msg("Encryption Key")} name="encryptionKey">
+                    <!-- NOTE: 'null' cast to 'undefined' on encryptionKey to satisfy Lit requirements -->
+                    ${AKCertificateSearch({ name: "encryptionKey", label: msg("Encryption Key"), placeholder: msg("Select an encryption key..."), value: provider.encryptionKey, allowedKeyTypes: JWEEncryptionKeyTypes })}
+                    <p class="pf-c-form__helper-text">
+                        ${msg(
+                            "Key used to encrypt the tokens. Only enable this if the application using this provider supports JWE tokens.",
+                        )}
+                    </p>
+                    <p class="pf-c-form__helper-text">
+                        ${msg("authentik only supports RSA-OAEP-256 for encryption.")}
+                    </p>
+                </ak-form-element-horizontal>
+
                 <ak-radio-input
                     name="subMode"
-                    label=${msg("Subject mode")}
+                    label=${msg("Subject Mode")}
                     required
                     .options=${subjectModeOptions}
-                    .value=${provider?.subMode}
+                    .value=${provider.subMode}
                     help=${msg(
                         "Configure what data should be used as unique User Identifier. For most cases, the default should be fine.",
                     )}
@@ -317,7 +428,7 @@ export function renderForm(
                 <ak-switch-input
                     name="includeClaimsInIdToken"
                     label=${msg("Include claims in id_token")}
-                    ?checked=${provider?.includeClaimsInIdToken ?? true}
+                    ?checked=${provider.includeClaimsInIdToken ?? true}
                     help=${msg(
                         "Include User claims from scopes in the id_token, for applications that don't access the userinfo endpoint.",
                     )}
@@ -327,23 +438,22 @@ export function renderForm(
                     label=${msg("Issuer mode")}
                     required
                     .options=${issuerModeOptions}
-                    .value=${provider?.issuerMode}
+                    .value=${provider.issuerMode}
                     help=${msg("Configure how the issuer field of the ID Token should be filled.")}
                 >
                 </ak-radio-input>
             </div>
         </ak-form-group>
 
-        <ak-form-group>
-            <span slot="header">${msg("Machine-to-Machine authentication settings")}</span>
-            <div slot="body" class="pf-c-form">
+        <ak-form-group label="${msg("Machine-to-Machine authentication settings")}">
+            <div class="pf-c-form">
                 <ak-form-element-horizontal
                     label=${msg("Federated OIDC Sources")}
                     name="jwtFederationSources"
                 >
                     <ak-dual-select-dynamic-selected
                         .provider=${oauth2SourcesProvider}
-                        .selector=${oauth2SourcesSelector(provider?.jwtFederationSources)}
+                        .selector=${oauth2SourcesSelector(provider.jwtFederationSources)}
                         available-label=${msg("Available Sources")}
                         selected-label=${msg("Selected Sources")}
                     ></ak-dual-select-dynamic-selected>
@@ -354,18 +464,18 @@ export function renderForm(
                     </p>
                 </ak-form-element-horizontal>
                 <ak-form-element-horizontal
-                    label=${msg("Federated OIDC Providers")}
+                    label=${msg("Federated OAuth2/OpenID Providers")}
                     name="jwtFederationProviders"
                 >
                     <ak-dual-select-dynamic-selected
                         .provider=${oauth2ProvidersProvider}
-                        .selector=${oauth2ProvidersSelector(provider?.jwtFederationProviders)}
+                        .selector=${oauth2ProvidersSelector(provider.jwtFederationProviders)}
                         available-label=${msg("Available Providers")}
                         selected-label=${msg("Selected Providers")}
                     ></ak-dual-select-dynamic-selected>
                     <p class="pf-c-form__helper-text">
                         ${msg(
-                            "JWTs signed by the selected providers can be used to authenticate to this provider.",
+                            "Selected providers can authenticate to this provider with their JWTs, request its tokens via token exchange, and introspect or revoke them.",
                         )}
                     </p>
                 </ak-form-element-horizontal>

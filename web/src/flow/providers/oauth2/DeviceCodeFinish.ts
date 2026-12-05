@@ -1,7 +1,6 @@
 import "#elements/EmptyState";
 import "#flow/FormStatic";
 import "#flow/components/ak-flow-card";
-
 import { BaseStage } from "#flow/stages/base";
 
 import { OAuthDeviceCodeFinishChallenge } from "@goauthentik/api";
@@ -19,11 +18,13 @@ export class DeviceCodeFinish extends BaseStage<
         return html`<ak-flow-card .challenge=${this.challenge}>
             <ak-empty-state icon="fas fa-check">
                 <span>${msg("You may close this page now.")}</span>
-                <span slot="body"> ${msg("You've successfully authenticated your device.")} </span>
+                <span slot="body"> ${msg("You've successfully authenticated your device.")}</span>
             </ak-empty-state>
         </ak-flow-card>`;
     }
 }
+
+export default DeviceCodeFinish;
 
 declare global {
     interface HTMLElementTagNameMap {
