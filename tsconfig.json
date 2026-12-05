@@ -1,4 +1,5 @@
 // TypeScript Project Configuration
+// foo
 {
     "extends": "./packages/tsconfig/tsconfig.json",
     "compilerOptions": {
