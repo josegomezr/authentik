@@ -11,6 +11,8 @@ local_settings.py
 db.sqlite3
 media
 
+# foo
+
 # Node
 
 node_modules
